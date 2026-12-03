@@ -38,7 +38,7 @@
       box.appendChild(b);
     });
     const more = document.createElement('div');
-    more.className = 'mg-how';
+    more.className = 'mg-how'; more.style.wordBreak = 'keep-all';
     more.textContent = '곧 더 많은 술게임이 와요 · 술게임관은 전용 방에서 새 방 코드(또는 QR)로 모여요';
     box.appendChild(more);
   }

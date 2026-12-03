@@ -622,7 +622,7 @@
         const g = $('#g-status');
         g.textContent = '';
         if (!S.ended) {
-          g.append(el('b', '', '모두 골랐어요!'), ' 두구두구… 길을 따라 내려가요');
+          g.append(el('b', '', '모두 골랐어요!'), ' 두구두구… 길을 따라 내려가요');
           if (elMs < 0) setTimeout(() => { if (S.revealKey === key && !S.ended) { g.textContent = ''; g.append('두구두구… 내 구슬을 따라가 보세요'); } }, -elMs);
         }
       } else if (S.ended) {
