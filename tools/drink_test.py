@@ -10,6 +10,7 @@
 - 설정 검증(범위·라벨 길이·제어문자), 늦은 입장 관전, 빼기, 방장 승계, 방 코드 겹침 없음
 - v3: 결과는 구슬 도착 3초 전에만(푸시·재접속) · flip 시간 공식(ladder.js 와 같음) · 연출 중 다시하기/섞기/대기실 거절
   · 편중 방지 균등 시뮬레이션(n=3~12 × 당첨 1..n-1 × 5000판, 끝 칸 빈도 평균 ±20%)
+- v3.1: 방장만 빠르게(2배속·점프 없음)·건너뛰기(모든 기기에 rv.skip·같은 결과) · 다음 판 선호
 """
 import asyncio
 import json
@@ -599,6 +600,78 @@ async def test_reveal_timing():
     await call(host, {"t": "dkshuffle"})
     check(room.phase == "reveal" and room.round == 2, "연출 끝 뒤 섞기 허용")
     check("res" not in (host.last("dkstate").get("rv") or {}), "섞기 직후 결과 없음")
+    # v3.1: 두 번째 판(섞기로 바로 공개)부터 빨리 보기 — 같은 visual_el 로 결과 시각을 맞춤
+    st = host.last("dkstate")
+    check(st.get("canFast") == 1 and st.get("round") == 2, "두 번째 판 canFast")
+    check((st.get("rv") or {}).get("rate", 1) == 1, "섞기 직후는 아직 1배")
+    mid = wss[1]
+    el0 = room.visual_el()
+    old_res = room.results_at()
+    old_end = room.real_when(room.reveal_dur())
+    await call(mid, {"t": "dkfast"})
+    check(mid.last("dkerr")["code"] == "not_host" and room.rate == 1, "참가자 dkfast 는 방장만")
+    await call(host, {"t": "dkfast"})
+    check(room.rate == 2 and room.fast_pref is True, "공개 중 방장 dkfast → rate=2")
+    check(abs(room.visual_el() - el0) < 1, f"배속 바꾸는 순간 경과 점프 없음 ({el0} → {room.visual_el()})")
+    check((host.last("dkstate").get("rv") or {}).get("rate") == 2 and "rateFrom" in (host.last("dkstate").get("rv") or {}), "rv.rate·rateFrom 푸시")
+    check(room.results_at() < old_res and room.real_when(room.reveal_dur()) < old_end, "결과·종료 시각이 앞당겨짐")
+    advance(room.results_at() - DK.now() - 80)
+    check(not room.results_due(), "앞당겨진 결과 시각 직전에는 없음")
+    advance(120)
+    check(room.results_due() and "res" in room.state_msg()["rv"], "앞당겨진 시각에 결과")
+    arrive_real = room.real_when(DK.arrive_ms())
+    check(arrive_real - room.reveal_at < DK.arrive_ms(), "2배속이므로 실제 도착이 더 이름")
+    advance(room.real_when(room.reveal_dur()) - DK.now() + 5)
+    check(room.reveal_ended(), "visual_el 기준으로 연출 종료")
+
+
+async def test_fast_pref():
+    """방장만 빠르게/건너뛰기. 첫 공개부터 가능. 선호는 다음 판에 이어짐."""
+    print("빠르게·건너뛰기(방장만 · 동기 시계 · 다음 판 선호)")
+    reset()
+    code, wss = await make_room(4, w=1)
+    host, other = wss[0], wss[1]
+    room = DK.ROOMS[code]
+    await call(host, {"t": "dkstart"})
+    advance(DK.COUNTDOWN_MS + 10)
+    await call(host, {"t": "dkrandall"})
+    check(room.round == 1 and room.phase == "reveal", "첫 판 공개")
+    check(host.last("dkstate").get("canFast") == 1, "공개 중 방장 canFast")
+    await call(other, {"t": "dkfast"})
+    check(other.last("dkerr")["code"] == "not_host" and room.rate == 1, "참가자 빠르게 거절")
+    await call(other, {"t": "dkskip"})
+    check(other.last("dkerr")["code"] == "not_host" and not room.skipped, "참가자 건너뛰기 거절")
+    el0 = room.visual_el()
+    await call(host, {"t": "dkfast"})
+    check(room.rate == 2 and abs(room.visual_el() - el0) < 1, "첫 판도 방장 빠르게(점프 없음)")
+    # 건너뛰기는 새 방에서 따로(이미 2배가 된 방에서도 skip 은 끝을 맞춤)
+    reset()
+    code, wss = await make_room(4, w=1)
+    host, other = wss[0], wss[1]
+    room = DK.ROOMS[code]
+    await call(host, {"t": "dkstart"})
+    advance(DK.COUNTDOWN_MS + 10)
+    await call(host, {"t": "dkrandall"})
+    advance(800)  # 하강 도중
+    check(not room.results_due() and not room.reveal_ended(), "건너뛰기 전엔 결과·종료 아님")
+    await call(host, {"t": "dkskip"})
+    rv = host.last("dkstate")["rv"]
+    rv2 = other.last("dkstate")["rv"]
+    check(room.skipped and rv.get("skip") == 1 and rv2.get("skip") == 1, "모든 기기에 rv.skip")
+    check(room.results_due() and "res" in rv and "res" in rv2, "건너뛰면 결과가 같이 옴")
+    check(room.reveal_ended() and rv["res"] == rv2["res"], "종료와 결과가 기기마다 같음")
+    await call(host, {"t": "dkfast"})
+    check(room.fast_pref is True, "끝난 뒤 빠르게는 다음 판 선호")
+    await call(host, {"t": "dkagain"})
+    advance(DK.COUNTDOWN_MS + 10)
+    await call(host, {"t": "dkrandall"})
+    check(room.round == 2 and room.rate == 2 and not room.skipped, "다음 공개는 처음부터 rate=2")
+    rv = host.last("dkstate")["rv"]
+    check(rv.get("rate") == 2 and rv.get("rateFrom") is not None and not rv.get("skip"), "다음 공개 rv.rate=2 · skip 없음")
+    wait = room.results_at() - room.reveal_at
+    check(wait <= (DK.arrive_ms() - DK.REVEAL_RES_LEAD_MS) / 2 + 5, f"처음부터 2배면 결과 대기가 절반({wait}ms)")
+    advance(room.results_at() - DK.now() + 5)
+    check(room.results_due(), "2배 공개에서도 결과 시각이 맞음")
 
 
 async def main():
@@ -607,6 +680,7 @@ async def main():
     test_spread()
     test_spread_uniform()
     await test_reveal_timing()
+    await test_fast_pref()
     await test_flow_and_secrecy()
     await test_settings_and_labels()
     await test_late_join_kick_host()

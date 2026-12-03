@@ -458,6 +458,13 @@ class DRoom:
         self.open_at = 0.0
         self.picks = 0
         self.round = 0
+        self.rate = 1              # v3.1: 공개 배속(1 또는 2). 같은 방 두 번째 판부터
+        self.rate_from = None      # 배속이 바뀐 서버 시각(now). None 이면 공개 시작부터 rate
+        self.rate_from_wall = None
+        self.fast_pref = False     # 다음 공개를 빨리 보기로
+        self.games_done = 0        # 연출이 한 번이라도 끝난 판 수(로비에서도 canFast 유지)
+        self.skipped = False       # 방장이 결과로 건너뜀(모든 기기가 같은 시각에 표로)
+        self.skip_el = None
         # 비밀(공개 전 절대 밖으로 안 나감)
         self._bottom: Optional[List[str]] = None
         self._win: Optional[List[bool]] = None
@@ -532,6 +539,16 @@ class DRoom:
         self.phase = "reveal"
         self.reveal_at = now() + lead
         self.reveal_at_wall = wall_ms() + lead
+        # 두 번째 판부터, 방장이 켜 두었으면 처음부터 2배속(모든 기기가 같은 rate 를 씀)
+        self.skipped = False
+        self.skip_el = None
+        self.rate = 2 if (self.fast_pref and self.round >= 2) else 1
+        if self.rate > 1:
+            self.rate_from = self.reveal_at
+            self.rate_from_wall = self.reveal_at_wall
+        else:
+            self.rate_from = None
+            self.rate_from_wall = None
         self._pushed_res = False
         _arm_result_push(self)
 
@@ -545,22 +562,59 @@ class DRoom:
         """공개 전체: 구슬 도착 + 한 칸씩 뒤집기 + 결과 표 여유. 이 뒤에만 다시하기·섞기·대기실."""
         return arrive_ms() + self.flip_ms() + REVEAL_SHEET_MS
 
+    def visual_el(self, t: Optional[float] = None) -> float:
+        """공개 연출이 본 경과 ms. 배속 2는 rate_from 이후부터 두 배로 흐른다(그 순간은 점프 없음).
+        rate_from 이 공개 시작(reveal_at)보다 앞이어도(대기 구간에서 켠 경우) 같은 공식이다.
+        방장이 건너뛰면 skip_el(연출 끝)로 맞추어 모든 기기가 같은 결과 표를 본다."""
+        t = now() if t is None else t
+        rate = getattr(self, "rate", 1) or 1
+        rf = getattr(self, "rate_from", None)
+        if rate <= 1 or rf is None:
+            el = t - self.reveal_at
+        else:
+            pre = rf - self.reveal_at
+            el = (t - self.reveal_at) if t <= rf else pre + (t - rf) * rate
+        if getattr(self, "skipped", False) and self.skip_el is not None:
+            return max(el, self.skip_el)
+        return el
+
+    def real_when(self, visual: float) -> float:
+        """연출 경과가 visual 이 되는 서버 시각. 배속이 바뀌면 그만큼 앞당겨진다."""
+        rate = getattr(self, "rate", 1) or 1
+        rf = getattr(self, "rate_from", None)
+        if rate <= 1 or rf is None:
+            return self.reveal_at + visual
+        pre = rf - self.reveal_at
+        if visual <= pre:
+            return self.reveal_at + visual
+        return rf + (visual - pre) / rate
+
+    def allows_fast(self) -> bool:
+        """방장은 공개 중(첫 판 포함) 빠르게/건너뛰기, 한 판이 끝난 뒤에는 다음 판 빠르게 선호."""
+        if self.phase == "reveal" and self.reveal is not None:
+            return True
+        if self.round >= 2 or getattr(self, "games_done", 0) >= 1:
+            return True
+        return self.reveal_ended()
+
     def reveal_ended(self, t: Optional[float] = None) -> bool:
         t = now() if t is None else t
-        return self.phase == "reveal" and t >= self.reveal_at + self.reveal_dur() - 20
+        return self.phase == "reveal" and self.visual_el(t) >= self.reveal_dur() - 20
 
     def results_at(self) -> float:
-        """결과를 보내는 시각: 구슬 도착 REVEAL_RES_LEAD_MS(3초) 전."""
-        return self.reveal_at + arrive_ms() - REVEAL_RES_LEAD_MS
+        """결과를 보내는 실제 시각: 구슬 도착(연출 기준) REVEAL_RES_LEAD_MS(3초) 전."""
+        return self.real_when(arrive_ms() - REVEAL_RES_LEAD_MS)
 
     def results_due(self, t: Optional[float] = None) -> bool:
         t = now() if t is None else t
-        return self.phase == "reveal" and self.reveal is not None and t >= self.results_at() - 20
+        return self.phase == "reveal" and self.reveal is not None and self.visual_el(t) >= arrive_ms() - REVEAL_RES_LEAD_MS - 20
 
     def state_msg(self) -> dict:
         t = now()
         d = {"t": "dkstate", "g": self.game, "code": self.code, "host": self.host, "phase": self.phase,
              "set": self.settings(), "round": self.round,
+             "fast": 1 if getattr(self, "fast_pref", False) or getattr(self, "rate", 1) > 1 else 0,
+             "canFast": 1 if self.allows_fast() else 0,
              "players": [s.row() for s in self.players()],
              "specs": len(self.specs()), "max": MAX_N, "presets": list(PRESETS)}
         if self.notice:
@@ -574,7 +628,13 @@ class DRoom:
         if self.phase == "reveal" and self.reveal is not None:
             rv = {"el": int(t - self.reveal_at), "at": int(self.reveal_at_wall),
                   "dur": self.reveal_dur(), "page": REVEAL_PAGE_MS, "turn": REVEAL_TURN_MS,
-                  "arrive": arrive_ms(), "flip": self.flip_ms()}
+                  "arrive": arrive_ms(), "flip": self.flip_ms(),
+                  "rate": int(getattr(self, "rate", 1) or 1)}
+            if getattr(self, "rate_from_wall", None) is not None and rv["rate"] > 1:
+                rv["rateFrom"] = int(self.rate_from_wall)
+            if getattr(self, "skipped", False):
+                rv["skip"] = 1
+                rv["el"] = int(self.visual_el(t))
             if self.results_due(t):
                 rv.update(self.reveal)
             d["rv"] = rv
@@ -854,6 +914,40 @@ def handle_sync(ws, msg: dict) -> None:
             _rand_pick(room, s)
         room.notice = "남은 분은 묻지마로 정했어요"
         _after_pick(room)
+    elif t == "dkfast":
+        # v3.1: 방장만. 공개 중이면 모든 기기가 같은 시각부터 2배속(결과 시각은 visual_el 로 맞춤).
+        if not is_host:
+            return err(ws, "not_host", "방장만 할 수 있어요")
+        if not room.allows_fast():
+            return err(ws, "too_soon", "공개가 시작된 뒤에 빠르게 볼 수 있어요")
+        if getattr(room, "skipped", False) or room.reveal_ended():
+            room.fast_pref = True
+            room.notice = "다음 공개는 빠르게 보기예요"
+            room.push()
+            return
+        room.fast_pref = True
+        if room.phase == "reveal" and (getattr(room, "rate", 1) or 1) < 2:
+            room.rate = 2
+            room.rate_from = now()
+            room.rate_from_wall = wall_ms()
+            room.notice = "빠르게 보기로 바꿨어요"
+            _arm_result_push(room)
+        elif room.phase != "reveal":
+            room.notice = "다음 공개는 빠르게 보기예요"
+        room.push()
+    elif t == "dkskip":
+        # 방장이 결과 표로 바로 이동. 모든 기기가 같은 skip/visual_el 을 받아 결과가 어긋나지 않음.
+        if not is_host:
+            return err(ws, "not_host", "방장만 할 수 있어요")
+        if room.phase != "reveal" or room.reveal is None:
+            return err(ws, "bad_phase", "공개 중에만 건너뛸 수 있어요")
+        if room.reveal_ended():
+            return err(ws, "already", "이미 결과가 나왔어요")
+        room.skipped = True
+        room.skip_el = float(room.reveal_dur())
+        room.notice = "방장이 결과로 건너뛰었어요"
+        room._pushed_res = True
+        room.push()
     elif t in ("dkagain", "dkshuffle", "dklobby"):
         if not is_host:
             return err(ws, "not_host", "방장만 할 수 있어요")
@@ -861,6 +955,7 @@ def handle_sync(ws, msg: dict) -> None:
             return err(ws, "bad_phase", "결과가 나온 뒤에 할 수 있어요")
         if not room.reveal_ended():
             return err(ws, "not_ended", "연출이 끝난 뒤에 할 수 있어요")
+        room.games_done = max(getattr(room, "games_done", 0), room.round)
         if t == "dkagain":
             room.start_pick()
         elif t == "dkshuffle":

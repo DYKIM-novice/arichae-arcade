@@ -13,7 +13,7 @@
   const BASE = '/static/audio/drink/';
   const NAMES = ['tap', 'lock', 'bad', 'count', 'go', 'other', 'tick', 'flip', 'whoosh', 'drum', 'stop', 'roll', 'bed', 'alarm', 'fanfare', 'cheer'];
   // 소리마다 기본 음량 · 같은 소리 겹침 한도(1 = 새로 나면 이전 것 끊음)
-  const VOL = { tap: 0.7, lock: 0.8, bad: 0.7, count: 0.75, go: 0.8, other: 0.55, tick: 0.4, flip: 0.6, whoosh: 0.7, drum: 0.9, stop: 0.9, roll: 0.8, bed: 0.35, alarm: 0.7, fanfare: 0.75, cheer: 0.6 };
+  const VOL = { tap: 0.7, lock: 0.8, bad: 0.7, count: 0.75, go: 0.8, other: 0.55, tick: 0.4, flip: 0.6, whoosh: 0.7, drum: 0.85, stop: 1.0, roll: 0.95, bed: 0.55, alarm: 0.7, fanfare: 0.75, cheer: 0.6 };
   const POLY = { tap: 2, lock: 1, bad: 1, count: 1, go: 1, other: 2, tick: 3, flip: 3, whoosh: 1, drum: 1, stop: 1, roll: 1, bed: 1, alarm: 2, fanfare: 1, cheer: 1 };
   const MAX_VOICES = 8;
   let ctx = null, sfxBus = null, bgmBus = null, bgmSrc = null;
@@ -40,7 +40,15 @@
         ctx = new AC();
         sfxBus = ctx.createGain();
         sfxBus.gain.value = 0.8;
-        sfxBus.connect(ctx.destination);
+        // 클리핑 방지(소리를 새로 만들지 않고 섞을 때만 누름)
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -8;
+        comp.knee.value = 8;
+        comp.ratio.value = 3.5;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.18;
+        sfxBus.connect(comp);
+        comp.connect(ctx.destination);
         bgmBus = ctx.createGain();
         bgmBus.gain.value = 0;
         bgmBus.connect(ctx.destination);
@@ -148,7 +156,15 @@
       src.buffer = buf[name];
       if (opt.rate) src.playbackRate.value = opt.rate;
       const g = ctx.createGain();
-      g.gain.value = (VOL[name] == null ? 0.6 : VOL[name]) * (opt.vol == null ? 1 : opt.vol);
+      const vol = (VOL[name] == null ? 0.6 : VOL[name]) * (opt.vol == null ? 1 : opt.vol);
+      const t0 = ctx.currentTime;
+      if (opt.fadeIn && opt.fadeIn > 0) {
+        const a0 = vol * (opt.startVol == null ? 0.12 : opt.startVol);
+        g.gain.setValueAtTime(Math.max(0.0001, a0), t0);
+        g.gain.linearRampToValueAtTime(vol, t0 + opt.fadeIn);
+      } else {
+        g.gain.value = vol;
+      }
       src.connect(g); g.connect(sfxBus);
       const v = { name, src, g, t: ctx.currentTime, dead: false };
       src.onended = () => { v.dead = true; };
@@ -161,7 +177,10 @@
   const SFX = {};
   NAMES.forEach((n) => { SFX[n] = () => play(n); });
   SFX.tick = (speed) => play('tick', { rate: 0.9 + 0.7 * clamp(Number(speed) || 0, 0, 1) });   // 빠를수록 높고 짧게(0.9~1.6)
-  SFX.stop = () => { fadeOut(['bed', 'roll', 'drum'], 0.12); return play('stop'); };           // 도착: 북소리 깔림·두구두구 페이드아웃
+  // v3.1: 두구두구·깔림 북소리는 작게 시작해 점점 커짐(파일 게인만, 합성 없음). 도착 stop 은 짧게 비우고 확실히 터짐.
+  SFX.roll = () => play('roll', { startVol: 0.12, fadeIn: 2.8 });
+  SFX.bed = () => play('bed', { startVol: 0.18, fadeIn: 8.5 });
+  SFX.stop = () => { fadeOut(['bed', 'roll', 'drum'], 0.06); return play('stop'); };
 
   function vibrate(p) {
     if (!vibeOn) return;

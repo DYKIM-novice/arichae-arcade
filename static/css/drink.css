@@ -239,3 +239,12 @@ body.in-game .toast { top: calc(54px + var(--sat)); font-size: 15px; padding: 6p
 @media (prefers-reduced-motion: reduce) {
   .turn-banner, .countdown span, .my-result.win { animation: none; }
 }
+
+/* v3.1 빨리 보기: 공개 중 사다리 아래, 결과 표 안 */
+#btn-fast-reveal { position: relative; width: calc(100% - 24px); margin: 8px 12px 0; min-height: 44px; z-index: 3; }
+
+/* v3.1 방장용 빠르게·건너뛰기 — hidden 일 때 display:flex 가 자리를 먹지 않게 */
+.host-reveal-btns { display: none; gap: 8px; width: calc(100% - 24px); margin: 8px 12px 0; z-index: 3; position: relative; }
+.host-reveal-btns:not([hidden]) { display: flex; }
+.host-reveal-btns .btn { flex: 1; min-height: 44px; margin: 0; }
+#btn-fast-reveal { width: auto; }

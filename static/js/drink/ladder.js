@@ -32,7 +32,7 @@
     let page = 0, pv = 0, pvAnim = null;
     let practice = false;
     const strokes = [[], []];
-    let bottom = null, win = null, showBottom = false, flipAt = 0;
+    let bottom = null, win = null, showBottom = false, flipAt = 0, flipScale = 1;
     let pending = -1, openNow = false;
     let rv = null;             // 공개 진행 {start, data, ended, lastSeg, turnShown}
     let raf = 0, dirty = true;
@@ -41,8 +41,9 @@
     // ---------------- 기하
     function geo(p) {
       const big = D && D.n > 9;
-      const head = p === 0 ? clamp(Math.round(H * 0.15), big ? 64 : 58, 78) : 20;
-      const foot = p === 1 ? clamp(Math.round(H * 0.12), 50, 64) : 20;
+      // v3.1: 번호·이름·라벨·N번째 모두 14px 이상이라 시작/결과 칸을 더 높임
+      const head = p === 0 ? clamp(Math.round(H * (big ? 0.24 : 0.17)), big ? 96 : 70, big ? 128 : 92) : 20;
+      const foot = p === 1 ? clamp(Math.round(H * (big ? 0.18 : 0.14)), big ? 66 : 56, big ? 90 : 74) : 20;
       const top = head + 6, bot = H - foot - 6;
       return { head, foot, top, bot, bodyH: bot - top };
     }
@@ -113,7 +114,7 @@
     }
     // 큰 글씨부터: 한 줄에 들어가면 한 줄, 아니면 같은 크기로 maxLines 줄까지 접기 → 안 되면 한 단계 작게
     function fitText(txt, maxW, maxLines, big, small) {
-      small = Math.max(8, small || 8);
+      small = Math.max(14, small || 14);   // v3.1: 번호·이름·라벨·N번째 모두 14px 이상(안 되면 줄바꿈·말줄임)
       const chars = Array.from(txt);
       for (let fs = big; fs >= small; fs--) {
         g.font = `${fs}px ${FONT}`;
@@ -146,12 +147,16 @@
 
 
     // 바닥 칸 한 칸씩 뒤집기(v3): 칸마다 300ms, 당첨 칸은 720ms 멈춤, +80 — 서버 drink.py flip_total_ms 와 같은 공식
-    function slotFlipW(wv, i) {
+    function slotFlipW(wv, i, sc) {
+      const s = sc == null ? flipScale : sc;
       let t = 0;
       for (let k = 0; k < i; k++) t += (wv && wv[k] ? FLIP_WIN : FLIP_SLOT);
-      return t;
+      return t * s;
     }
-    function flipTotalW(wv, n) { return slotFlipW(wv, n) + FLIP_PAD; }
+    function flipTotalW(wv, n, sc) {
+      const s = sc == null ? flipScale : sc;
+      return slotFlipW(wv, n, 1) * s + FLIP_PAD * s;
+    }
     function slotFlip(i) { return slotFlipW(win, i); }
     function flipTotal() { return D ? flipTotalW(win, D.n) : 0; }
     function shownCount() {
@@ -249,22 +254,29 @@
         const big = D.n > 9;
         g.fillStyle = ink;
         g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.font = `${big ? 12 : D.n > 6 ? 15 : 17}px ${FONT}`;
-        g.fillText(String(i + 1), x + w / 2, y + (big ? 8 : 11));
+        const numFs = big ? 14 : (D.n > 6 ? 15 : 17);
+        g.font = `${numFs}px ${FONT}`;
+        g.fillText(String(i + 1), x + w / 2, y + (big ? 11 : 12));
         if (pl) {
-          // 닉네임은 2줄까지 접어 씀(12열에서도 8자 한글이 보이게) · 그래도 안 되면 3줄
-          const nameTop = y + (big ? 16 : 22), nameBot = y + h - (big ? 10 : 14);
-          // 12명: 10px 이상 2줄을 먼저 · 안 되면 9px 3줄(하한 9px) · 그래도 길면 말줄임(탭하면 크게 보임)
-          let t = fitText(pl.n, w - 2, 2, big ? 12 : 15, big ? 10 : 9);
-          if (t.lines[t.lines.length - 1].endsWith('…')) t = fitText(pl.n, w - 2, 3, 9, 9);
-          g.font = `${t.fs}px ${FONT}`;
-          const lh = t.fs + 1;
+          const poH = 16;
+          const nameTop = y + (big ? 22 : 24), nameBot = y + h - 4 - poH;
+          let tn = fitText(pl.n, w - 2, big ? 3 : 2, big ? 14 : 16, 14);
+          g.font = `${tn.fs}px ${FONT}`;
+          const lh = tn.fs + 1;
           const cy = (nameTop + nameBot) / 2;
-          t.lines.forEach((ln, j) => g.fillText(ln, x + w / 2, cy + (j - (t.lines.length - 1) / 2) * lh));
-          g.font = `${big ? 9 : 11}px ${FONT}`;
-          g.fillText((pl.rnd ? '🎲' : '') + pl.po + (big ? '' : '번째'), x + w / 2, y + h - (big ? 5 : 7));
+          tn.lines.forEach((ln, j) => g.fillText(ln, x + w / 2, cy + (j - (tn.lines.length - 1) / 2) * lh));
+          // N번째: 8·4인은 '3번째', 12인은 칸이 좁아 두 줄('3' / '번째') 또는 '3번'
+          g.font = `14px ${FONT}`;
+          g.fillStyle = pl ? 'rgba(26,21,32,.8)' : ink;
+          const poY = y + h - 9;
+          const poFull = (pl.rnd ? '🎲' : '') + pl.po + '번째';
+          if (!big && g.measureText(poFull).width <= w - 2) g.fillText(poFull, x + w / 2, poY);
+          else {
+            const poShort = String(pl.po) + '번';
+            g.fillText(g.measureText(poShort).width <= w - 2 ? poShort : String(pl.po), x + w / 2, poY);
+          }
         } else {
-          g.font = `${D.n > 9 ? 11 : 13}px ${FONT}`;
+          g.font = `14px ${FONT}`;
           g.fillStyle = 'rgba(241,236,228,.55)';
           g.fillText(i === pending ? '…' : openNow ? '빈칸' : '', x + w / 2, y + h / 2 + 8);
         }
@@ -301,7 +313,7 @@
           g.fillText('?', x + w / 2, y + h / 2 + 1);
         } else {
           g.fillStyle = isWin ? '#2a1400' : '#cfe8d6';
-          const t = fitText(bottom[i], w - 4, 3, D.n > 9 ? 12 : 16, 9);
+          const t = fitText(bottom[i], w - 4, 3, D.n > 9 ? 14 : 16, 14);
           g.font = `${t.fs}px ${FONT}`;
           const lh = t.fs + 1;
           t.lines.forEach((ln, j) => g.fillText(ln, x + w / 2, y + h / 2 + (j - (t.lines.length - 1) / 2) * lh));
@@ -339,32 +351,136 @@
       g.stroke();
       g.restore();
     }
-    function drawMarbles(sp, pageNow, ox) {
+    // 직접 그린 캐릭터 구슬(단색 원 대신). 에셋 파일 없음 · LICENSES/visual_sources.md
+    function lighten(hex, k) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = (n >> 16) & 255, gv = (n >> 8) & 255, b = n & 255;
+      const m = (c) => Math.round(c + (255 - c) * k);
+      return `rgb(${m(r)},${m(gv)},${m(b)})`;
+    }
+    function darken(hex, k) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = (n >> 16) & 255, gv = (n >> 8) & 255, b = n & 255;
+      const m = (c) => Math.round(c * (1 - k));
+      return `rgb(${m(r)},${m(gv)},${m(b)})`;
+    }
+    function drawChar(x, y, r, col, pl, tnow, pose) {
+      const id = (pl && typeof pl.c === 'number') ? pl.c : 0;
+      const ph = id * 1.73 + 0.4;
+      const breath = pose && pose.breath != null ? pose.breath : 1 + 0.07 * Math.sin(tnow / 430 + ph);
+      const by = (pose && pose.bounceY) || 0;
+      const sq = (pose && pose.squash) || 1;
+      const sx = 1 / Math.sqrt(Math.max(0.55, sq));
+      const blink = Math.sin(tnow / 240 + ph * 2) > 0.94;
+      g.save();
+      g.translate(x, y + by);
+      g.scale(breath * sx, breath * sq);
+      // 그림자
+      g.beginPath();
+      g.ellipse(0, r * 0.92, r * 0.85, r * 0.28, 0, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(0,0,0,.28)';
+      g.fill();
+      // 몸
+      const grd = g.createRadialGradient(-r * 0.35, -r * 0.42, r * 0.12, 0, 0, r);
+      grd.addColorStop(0, lighten(col, 0.72));
+      grd.addColorStop(0.45, col);
+      grd.addColorStop(1, darken(col, 0.22));
+      g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2);
+      g.fillStyle = grd; g.fill();
+      g.lineWidth = (pose && pose.mine) ? 2.5 : 1.4;
+      g.strokeStyle = (pose && pose.mine) ? '#fff' : 'rgba(0,0,0,.4)';
+      g.stroke();
+      // 광택
+      g.beginPath(); g.ellipse(-r * 0.32, -r * 0.38, r * 0.28, r * 0.16, -0.5, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(255,255,255,.55)'; g.fill();
+      // 볼
+      g.fillStyle = 'rgba(255,110,110,.35)';
+      g.beginPath(); g.arc(-r * 0.42, r * 0.12, r * 0.16, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(r * 0.42, r * 0.12, r * 0.16, 0, Math.PI * 2); g.fill();
+      // 눈
+      g.fillStyle = '#1a1520';
+      if (blink) {
+        g.lineWidth = Math.max(1.2, r * 0.1); g.strokeStyle = '#1a1520'; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(-r * 0.32, -r * 0.04); g.lineTo(-r * 0.12, -r * 0.04); g.stroke();
+        g.beginPath(); g.moveTo(r * 0.12, -r * 0.04); g.lineTo(r * 0.32, -r * 0.04); g.stroke();
+      } else {
+        g.beginPath(); g.ellipse(-r * 0.22, -r * 0.06, r * 0.1, r * 0.14, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.ellipse(r * 0.22, -r * 0.06, r * 0.1, r * 0.14, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#fff';
+        g.beginPath(); g.arc(-r * 0.18, -r * 0.12, r * 0.045, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(r * 0.26, -r * 0.12, r * 0.045, 0, Math.PI * 2); g.fill();
+      }
+      // 웃음
+      g.strokeStyle = '#1a1520'; g.lineWidth = Math.max(1.1, r * 0.09); g.lineCap = 'round';
+      g.beginPath(); g.arc(0, r * 0.16, r * 0.28, 0.2, Math.PI - 0.2); g.stroke();
+      // 장식(색마다 조금씩 다르게 — 리본·별·잎·머리띠·점·초승달)
+      const acc = id % 6;
+      if (acc === 0) { // 리본
+        g.fillStyle = darken(col, 0.15);
+        g.beginPath(); g.moveTo(0, -r * 0.82); g.lineTo(-r * 0.38, -r * 1.15); g.lineTo(-r * 0.08, -r * 0.78); g.closePath(); g.fill();
+        g.beginPath(); g.moveTo(0, -r * 0.82); g.lineTo(r * 0.38, -r * 1.15); g.lineTo(r * 0.08, -r * 0.78); g.closePath(); g.fill();
+        g.beginPath(); g.arc(0, -r * 0.8, r * 0.12, 0, Math.PI * 2); g.fill();
+      } else if (acc === 1) { // 별
+        g.fillStyle = '#ffe066';
+        g.beginPath();
+        for (let k = 0; k < 5; k++) {
+          const a = -Math.PI / 2 + k * Math.PI * 2 / 5, b = a + Math.PI / 5;
+          const cmd = k ? 'lineTo' : 'moveTo';
+          g[cmd](Math.cos(a) * r * 0.28, -r * 0.95 + Math.sin(a) * r * 0.28);
+          g.lineTo(Math.cos(b) * r * 0.12, -r * 0.95 + Math.sin(b) * r * 0.12);
+        }
+        g.closePath(); g.fill();
+      } else if (acc === 2) { // 잎
+        g.fillStyle = '#69db7c';
+        g.beginPath(); g.ellipse(r * 0.15, -r * 0.95, r * 0.2, r * 0.32, 0.5, 0, Math.PI * 2); g.fill();
+      } else if (acc === 3) { // 머리띠
+        g.strokeStyle = lighten(col, 0.5); g.lineWidth = r * 0.16;
+        g.beginPath(); g.arc(0, 0, r * 0.92, -Math.PI * 0.85, -Math.PI * 0.15); g.stroke();
+      } else if (acc === 4) { // 점 세 개
+        g.fillStyle = 'rgba(255,255,255,.7)';
+        for (const dx of [-0.55, 0, 0.55]) { g.beginPath(); g.arc(dx * r, r * 0.55, r * 0.08, 0, Math.PI * 2); g.fill(); }
+      } else { // 작은 초승달(원 두 개로 그림, 본체를 뚫지 않음)
+        g.fillStyle = '#fff3bf';
+        g.beginPath(); g.arc(-r * 0.62, -r * 0.78, r * 0.2, 0, Math.PI * 2); g.fill();
+        g.fillStyle = col;
+        g.beginPath(); g.arc(-r * 0.52, -r * 0.8, r * 0.16, 0, Math.PI * 2); g.fill();
+      }
+      g.restore();
+    }
+    function landPose(tLand, r) {
+      const d = 480;
+      if (tLand == null || tLand < 0) return { bounceY: 0, squash: 1, breath: 1 };
+      const k = clamp(tLand / d, 0, 1);
+      const hop = Math.abs(Math.sin(k * Math.PI * 2.15)) * (1 - k) * (1 - k);
+      return { bounceY: -r * 1.7 * hop, squash: 1 - 0.25 * Math.sin(k * Math.PI * 2.15) * (1 - k), breath: 1 };
+    }
+    function drawMarbles(sp, pageNow, ox, stage) {
       g.save();
       g.translate(ox, 0);
       const t = performance.now();
       const list = D.players.filter((pl) => paths[pl.id]).sort((a, b) => (a.id === D.me) - (b.id === D.me));
+      const landing = stage === 'end' || stage === 'land';
+      const tLand = (rv && rv.landAt) ? (t - rv.landAt) : (landing ? 0 : -1);
       for (const pl of list) {
         const path = paths[pl.id];
         const q = posAt(path, pageNow, sp);
         const mine = pl.id === D.me;
         const col = COLORS[pl.c % 12];
         drawTrail(path, pageNow, mine ? 0 : Math.max(0, sp - 0.28), sp, col, mine ? 0.85 : 0.65, mine ? 6 : 4.5);
-        const r = mine ? 11 + Math.sin(t / 120) * 1.5 : 8;
-        if (mine) {
-          g.shadowColor = col; g.shadowBlur = 18;
-        }
-        g.beginPath(); g.arc(q.x, q.y, r, 0, Math.PI * 2);
-        g.fillStyle = col; g.fill();
+        const r = mine ? 13 : 10;
+        let pose;
+        if (landing) pose = Object.assign(landPose(tLand, r), { mine });
+        else if (stage === 'lead' || stage === 'wait') pose = { breath: 1 + 0.08 * Math.sin(t / 430 + (pl.c || 0) * 1.73), mine };
+        else pose = { breath: 1 + 0.03 * Math.sin(t / 500 + (pl.c || 0)), mine };
+        if (mine) { g.shadowColor = col; g.shadowBlur = 16; }
+        drawChar(q.x, q.y, r, col, pl, t, pose);
         g.shadowBlur = 0;
-        g.lineWidth = mine ? 3 : 1.5;
-        g.strokeStyle = mine ? '#fff' : 'rgba(0,0,0,.5)';
-        g.stroke();
         if (mine) {
+          const top = q.y + (pose.bounceY || 0) - r * (pose.breath || 1) * (pose.squash || 1) - 4;
           g.fillStyle = '#fff';
-          g.font = `12px ${FONT}`;
+          g.font = `14px ${FONT}`;
           g.textAlign = 'center'; g.textBaseline = 'bottom';
-          g.fillText('나', q.x, q.y - r - 3);
+          g.fillText('나', q.x, top);
         }
       }
       g.restore();
@@ -410,14 +526,20 @@
             if (n && hooks.onTick) hooks.onTick(clamp((st.v || 0) * 40, 0, 1));
           }
           again = true;
-        } else {
+        } else if (!rv.ended) {
           rv.ended = true;
+          rv.landAt = tnow;
           page = 1; pv = 1;
+          st = { sp: 1, page: 1, pv: 1, stage: 'land' };
           if (hooks.onEnd) hooks.onEnd(false);
+        } else {
+          st = { sp: 1, page: 1, pv: 1, stage: 'land' };
         }
         if (page !== st.page) { page = st.page; if (hooks.onPage) hooks.onPage(page); }
       }
       if (showBottom && tnow < flipAt + flipTotal()) again = true;
+      if (rv && rv.landAt && tnow < rv.landAt + 520) again = true;
+      if (D && !rv && D.players && D.players.some((pl) => pl.pk != null)) again = true; // 대기 숨쉬기는 고른 뒤부터
       if (dirty || again || drag) {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.clearRect(0, 0, W, H);
@@ -425,7 +547,13 @@
           const off = -pv * W;
           if (pv < 0.999) drawPage(0, off);
           if (pv > 0.001) drawPage(1, off + W);
-          if (rv && !rv.ended && st) drawMarbles(st.sp, st.page, st.page === 0 ? off : off + W);
+          const bouncing = rv && rv.landAt && tnow < rv.landAt + 520;
+          if (rv && st && (!rv.ended || bouncing)) {
+            const stg = (rv.ended || (st && st.stage === 'end')) ? 'land' : st.stage;
+            const sp = rv.ended ? 1 : st.sp;
+            const pg = rv.ended ? 1 : st.page;
+            drawMarbles(sp, pg, pg === 0 ? off : off + W, stg);
+          }
         }
         dirty = false;
       }
@@ -525,13 +653,20 @@
       clearPractice() { strokes[0].length = 0; strokes[1].length = 0; redraw(); },
       hideBottom() { showBottom = false; bottom = null; win = null; redraw(); },
       // offsetMs: 도착 뒤 이미 지난 시간(결과를 늦게 받았거나 늦게 합류) → 그만큼 앞서 뒤집힌 상태로 시작
-      showBottom(b, w, instant, offsetMs) { bottom = b; win = w; showBottom = true; flipAt = instant ? -1e9 : performance.now() - Math.max(0, offsetMs || 0); redraw(); },
+      showBottom(b, w, instant, offsetMs, scale) {
+        bottom = b; win = w; showBottom = true;
+        flipScale = (scale && scale > 0) ? scale : 1;
+        flipAt = instant ? -1e9 : performance.now() - Math.max(0, offsetMs || 0);
+        redraw();
+      },
       shownCount,
-      slotFlipAt: (w, i) => slotFlipW(w, i),
-      flipTotal: (w) => flipTotalW(w, w ? w.length : (D ? D.n : 0)),
+      slotFlipAt: (w, i, sc) => slotFlipW(w, i, sc),
+      flipTotal: (w, sc) => flipTotalW(w, w ? w.length : (D ? D.n : 0), sc),
+      flipScale: () => flipScale,
       startReveal(data, elMs) {
         rv = { data, start: performance.now() - elMs, ended: false, lastSeg: -1, tickPage: -1, turnShown: elMs > data.page };
-        if (elMs >= 2 * data.page + data.turn) {
+        const arrive = (data && data.arrive) || (2 * data.page + data.turn);
+        if (elMs >= arrive) {
           rv.ended = true;
           page = 1; pv = 1;
           if (hooks.onPage) hooks.onPage(1);

@@ -29,17 +29,24 @@ function check(c, label, run) {
 }
 
 // 새 문서마다 먼저 도는 점검 코드(지연 주입 + 기록)
-function probe(delay) {
+function probe(delay, resOnly) {
   return `(() => {
     const D = ${delay};
-    const L = window.__dk = { delay: D, vib: [], sfx: [], flash: [], sheet: [], shown: [], resAt: 0, t0: 0 };
+    const RESONLY = ${resOnly ? 'true' : 'false'};
+    const L = window.__dk = { delay: D, vib: [], sfx: [], flash: [], sheet: [], shown: [], resAt: 0, t0: 0, resOnly: RESONLY };
     const NWS = window.WebSocket;
     class DWS extends NWS {
       set onmessage(f) {
         this.__om = f;
         if (!this.__hooked) {
           this.__hooked = true;
-          super.addEventListener('message', (ev) => { const data = ev.data; if (D > 0) setTimeout(() => this.__om && this.__om({ data }), D); else this.__om && this.__om({ data }); });
+          super.addEventListener('message', (ev) => {
+            const data = ev.data;
+            const hit = RESONLY ? (typeof data === 'string' && data.indexOf('"res":[') >= 0) : true;
+            const wait = (D > 0 && hit) ? D : 0;
+            if (wait) setTimeout(() => this.__om && this.__om({ data }), wait);
+            else this.__om && this.__om({ data });
+          });
         }
       }
       get onmessage() { return this.__om; }
@@ -58,7 +65,10 @@ function probe(delay) {
         if (window.DrinkDebug) {
           const c = window.DrinkDebug.shown();
           if (c !== last) { L.shown.push({ t: performance.now(), c }); last = c; }
-          if (!L.resAt && window.DrinkDebug.state().hasRes) L.resAt = performance.now();
+          const stt = window.DrinkDebug.state();
+          if (!L.resAt && stt.hasRes) L.resAt = performance.now();
+          const b = (window.DrinkDebug.banner && window.DrinkDebug.banner()) || stt.banner || '';
+          if (b !== L._b) { L.banner = L.banner || []; L.banner.push({ t: performance.now(), b, spoil: !!stt.spoil, shown: c }); L._b = b; }
         }
         requestAnimationFrame(step);
       };
@@ -83,7 +93,7 @@ async function main() {
   });
   const cmd = (method, params, sessionId) => new Promise((res, rej) => { const id = ++mid; pend.set(id, { res, rej }); bws.send(JSON.stringify({ id, method, params: params || {}, sessionId })); });
 
-  async function phone(name, delay) {
+  async function phone(name, delay, resOnly) {
     const { browserContextId } = await cmd('Target.createBrowserContext');
     const { targetId } = await cmd('Target.createTarget', { url: 'about:blank', browserContextId });
     const { sessionId } = await cmd('Target.attachToTarget', { targetId, flatten: true });
@@ -91,7 +101,7 @@ async function main() {
     await s('Page.enable'); await s('Runtime.enable');
     await s('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await s('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await s('Page.addScriptToEvaluateOnNewDocument', { source: probe(delay) });
+    await s('Page.addScriptToEvaluateOnNewDocument', { source: probe(delay, resOnly) });
     const P = {
       name, delay, s,
       async ev(expr) {
@@ -208,10 +218,83 @@ async function main() {
       check(ph.resLeadMs != null && ph.resLeadMs >= 1500 && ph.flipStartDelayMs <= 60,
         `${tag} (f) 결과는 도착 ${ph.resLeadMs}ms 전 · 뒤집기 시작 지연 ${ph.flipStartDelayMs}ms`, run);
       check(sfx('flip').every((x) => x.played) && sfx('cheer').every((x) => x.played), `${tag} 음원 실제 재생(파일 디코드됨)`, run);
+      // v3.1: 내 칸이 뒤집히기 전에는 배너·팡파르·당첨/통과 진동으로 결과가 새지 않음
+      const myAt = mine ? (ladderFlipAt(st.win, mine.e)) : 0;
+      function ladderFlipAt(win, i) { let t = 0; for (let k = 0; k < i; k++) t += (win && win[k] ? 720 : 300); return t; }
+      const banners = (L.banner || []).map((x) => ({ t: rel(x.t), b: x.b, spoil: x.spoil, shown: x.shown }));
+      ph.banners = banners;
+      const openAt = myAt + 180; // 뒤집기 애니메이션이 끝난 뒤 배너·진동·팡파르
+      const early = banners.filter((x) => x.t < openAt - 50);
+      check(early.every((x) => !x.spoil && !/당첨!|살았다/.test(x.b || '')), `${tag} (배너) 내 칸 애니메이션(${mine && mine.e}+${openAt}ms) 전에 결과 문구 없음 · ${JSON.stringify(early.map((x) => x.t+':'+x.b))}`, run);
+      const ff = sfx('fanfare');
+      if (mine && !mine.w) check(ff.every((x) => rel(x.t) >= openAt - 80), `${tag} (배너) 통과 팡파르가 칸이 열린 뒤 ${ff.map((x) => rel(x.t))}`, run);
+      const spoilV = vibDuring.filter((v) => JSON.stringify(v.p) === want);
+      check(spoilV.every((v) => rel(v.t) >= openAt - 80), `${tag} (배너) 내 결과 진동이 칸이 열린 뒤`, run);
       console.log(`  ${P.name}: 리드 ${ph.resLeadMs}ms · 시작지연 ${ph.flipStartDelayMs}ms · 칸 ${inc.length} · 시트 +${ph.sheetOpenRel}ms(flip ${F}) · 진동 ${JSON.stringify(vibDuring.map((v) => v.p))}`);
     }
     bots.forEach((w) => w.close());
     for (const P of phones) await P.close();
+  }
+
+  // v3.1: 결과 메시지가 도착보다 5초 늦은 폰 — 시트만 열리지 않고 약 1.5초 압축 뒤집기가 나와야 함
+  {
+    const N = 4, W = 1, LATE = 5000;
+    console.log(`\n늦은 결과(${LATE}ms 지연) · ${N}명 당첨 ${W} · 압축 뒤집기`);
+    const run = { n: N, w: W, late: LATE, phones: [], checks: [], shots: [] };
+    report.runs.push(run);
+    const H = await phone('방장', 0);
+    const L8 = await phone('늦은폰', LATE, true);
+    await H.s('Page.navigate', { url: BASE + '/static/drink.html' });
+    await sleep(1200);
+    await H.ev(`const e = document.querySelector('#in-name'); e.value = '방장0'; e.dispatchEvent(new Event('input', {bubbles:true}));`);
+    await H.tap('#btn-create');
+    await sleep(900);
+    const code = await H.ev(`return document.querySelector('#lb-code').textContent`);
+    await L8.s('Page.navigate', { url: BASE + '/static/drink.html?room=' + code });
+    await sleep(1200);
+    await L8.ev(`const e = document.querySelector('#in-name'); e.value = '늦음'; e.dispatchEvent(new Event('input', {bubbles:true}));`);
+    await L8.tap('#btn-join-link');
+    await sleep(900 + LATE);
+    const bots = [];
+    for (const name of ['봇1', '봇2']) {
+      const w = new WebSocket(BASE.replace(/^http/, 'ws') + '/ws');
+      await new Promise((r) => w.addEventListener('open', r));
+      w.send(JSON.stringify({ t: 'dkjoin', g: 'ladder', room: code, name }));
+      bots.push(w);
+      await sleep(60);
+    }
+    await sleep(800);
+    const cnt = await H.ev(`return document.querySelectorAll('#lb-players li:not(.empty)').length`);
+    check(cnt === N, `늦은결과 ${N}명 입장 (${cnt})`, run);
+    await H.tap('#btn-start');
+    await sleep(3700);
+    await H.tap('#btn-randall');
+    await sleep(200);
+    await H.tap('#cf-yes');
+    const tStart = Date.now();
+    while (Date.now() - tStart < 28000) {
+      const open = await L8.ev(`return !document.querySelector('#sheet').hidden`);
+      if (open) { await sleep(400); break; }
+      await sleep(80);
+    }
+    const r = await L8.ev(`const L = window.__dk, st = DrinkDebug.state(); return { L, st, shown: DrinkDebug.shown(), sheet: !document.querySelector('#sheet').hidden };`);
+    const st = r.st, L = r.L;
+    const inc = (L.shown||[]).filter((x, i, a) => i > 0 && x.c > a[i-1].c);
+    const sheetOpen = (L.sheet||[]).find((x) => x.open);
+    const A = st.flipStartedAt || st.arriveAt;
+    const tag = `늦은결과 ${N}명`;
+    check(!!st.compressed && (st.flipScale || 1) < 1, `${tag} 압축 뒤집기(scale=${st.flipScale})`, run);
+    check(inc.length >= N - 1 && r.shown === N, `${tag} 칸이 한 칸씩 열림 ${inc.length}/${N} 마지막 ${r.shown}`, run);
+    const sheetRel = sheetOpen && A ? Math.round(sheetOpen.t - A) : -1;
+    check(sheetOpen && sheetRel >= 1200 && sheetRel <= 2800, `${tag} 시트가 압축 연출 뒤 열림 +${sheetRel}ms (목표 1.5s 안팎)`, run);
+    check(!((L.sheet||[]).some((x) => x.open && x.t < (st.flipStartedAt || 0) + 800)), `${tag} 뒤집기 시작 직후 시트를 바로 열지 않음`, run);
+    const firstFlipT = inc[0] ? inc[0].t : 0;
+    const spoilEarly = (L.banner||[]).filter((x) => x.spoil && x.t < firstFlipT - 40);
+    check(spoilEarly.length === 0, `${tag} 첫 칸 전에 결과 배너 없음 ${JSON.stringify(spoilEarly)}`, run);
+    run.phones.push({ name: '늦은폰', compressed: st.compressed, flipScale: st.flipScale, shown: inc.length, sheetRel });
+    console.log(`  늦은폰: 압축 ${st.compressed} scale=${st.flipScale} 칸 ${inc.length} 시트 +${sheetRel}ms`);
+    bots.forEach((w) => w.close());
+    await H.close(); await L8.close();
   }
   report.passes = passes;
   report.failCount = fails;
