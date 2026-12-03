@@ -112,58 +112,182 @@
       dirty = true;
       loop();
     }
-    // 큰 글씨부터: 한 줄에 들어가면 한 줄, 아니면 같은 크기로 maxLines 줄까지 접기 → 안 되면 한 단계 작게
-    function ellipsisEnds(txt, maxW) {
-      // 앞뒤 보존 말줄임('손님하윤아' vs '손님하윤이' → '손님…윤아' / '손님…윤이')
+    // v3.3: 결과 라벨은 말줄임·한글자 쪼개기 금지. 긴 이름은 앞 보존 + 보이는 문자열 중복 없음. 글자 하한 14px.
+    const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu;
+    function measureFs(fs, s) {
+      g.font = `${fs}px ${FONT}`;
+      return g.measureText(s).width;
+    }
+    function scaleToFit(fs, s, maxW, minSx) {
+      const w = measureFs(fs, s);
+      if (w <= maxW) return 1;
+      const sx = maxW / Math.max(1, w);
+      return sx >= (minSx == null ? 0.62 : minSx) ? sx : 0;
+    }
+    function fillFitted(txt, x, y, fs, scaleX) {
+      g.font = `${fs}px ${FONT}`;
+      g.save();
+      if (scaleX && scaleX < 0.999) {
+        g.translate(x, y);
+        g.scale(scaleX, 1);
+        g.translate(-x, -y);
+      }
+      g.fillText(txt, x, y);
+      g.restore();
+    }
+    function coreLen(s) {
+      return Array.from(String(s || '').replace(EMOJI_RE, '').replace(/\s+/g, '')).length;
+    }
+    // 짧은 결과 라벨(당첨🍺·통과 등): 원문 유지, 말줄임/한글자 줄바꿈 없음. 좁으면 가로로만 살짝 줄임.
+    function fitLabel(txt, maxW, maxLines, bigFs) {
+      txt = String(txt || '');
+      const fsHi = Math.max(14, bigFs || 16);
+      const minSx = 0.62;
+      const nLmax = Math.max(1, maxLines || 3);
+      for (let fs = fsHi; fs >= 14; fs--) {
+        if (measureFs(fs, txt) <= maxW) return { lines: [txt], fs, scaleX: 1 };
+      }
+      const short = coreLen(txt) <= 4;
+      if (short) {
+        const m = txt.match(/^(.*?)([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]+)$/u);
+        if (m && m[1].trim()) {
+          const core = m[1], emo = m[2];
+          for (let fs = Math.min(fsHi, 16); fs >= 14; fs--) {
+            const sx = scaleToFit(fs, core, maxW, minSx);
+            if (sx > 0) return { lines: [core, emo], fs, scaleX: sx };
+          }
+        }
+        const sx = Math.max(0.55, Math.min(1, maxW / Math.max(1, measureFs(14, txt))));
+        return { lines: [txt], fs: 14, scaleX: sx };
+      }
       const chars = Array.from(txt);
-      if (!chars.length) return '';
-      if (g.measureText(txt).width <= maxW) return txt;
-      if (g.measureText('…').width > maxW) return '…';
-      let best = '…';
-      for (let a = 0; a <= chars.length; a++) {
+      for (let nL = 1; nL <= nLmax; nL++) {
+        const per = Math.ceil(chars.length / nL);
+        if (per === 1 && chars.length > 1) continue;
+        const lines = [];
+        for (let i = 0; i < chars.length; i += per) lines.push(chars.slice(i, i + per).join(''));
+        if (lines.length > nLmax) continue;
+        if (lines.some((ln) => Array.from(ln).length === 1) && chars.length > nL) continue;
+        const need = Math.max(...lines.map((ln) => measureFs(14, ln)));
+        const sx = Math.min(1, maxW / Math.max(1, need));
+        if (sx >= minSx) return { lines, fs: 14, scaleX: sx };
+      }
+      return { lines: [txt], fs: 14, scaleX: Math.max(0.5, Math.min(1, maxW / Math.max(1, measureFs(14, txt)))) };
+    }
+    // 앞을 우선 남기는 말줄임(같은 폭이면 접두가 더 긴 쪽)
+    function ellipsisPrefixFirst(txt, maxW, fs, minSx) {
+      const chars = Array.from(txt);
+      if (!chars.length) return { s: '', scaleX: 1 };
+      if (measureFs(fs, txt) <= maxW) return { s: txt, scaleX: 1 };
+      let best = null, bestScore = -1;
+      for (let a = chars.length; a >= 0; a--) {
         for (let b = 0; a + b < chars.length; b++) {
           const s = chars.slice(0, a).join('') + '…' + chars.slice(chars.length - b).join('');
-          if (g.measureText(s).width <= maxW) best = s;
-        }
-      }
-      return best;
-    }
-    function fitText(txt, maxW, maxLines, big, small) {
-      small = Math.max(14, small || 14);   // 번호·이름·라벨·N번째 모두 14px 이상
-      const chars = Array.from(txt);
-      let skinny = null;
-      for (let fs = big; fs >= small; fs--) {
-        g.font = `${fs}px ${FONT}`;
-        if (g.measureText(txt).width <= maxW) return { lines: [txt], fs };
-        const lines = [];
-        let cur = '';
-        for (const ch of chars) {
-          if (g.measureText(cur + ch).width > maxW && cur) { lines.push(cur); cur = ch; } else cur += ch;
-        }
-        if (cur) lines.push(cur);
-        if (lines.length <= maxLines) {
-          const per = Math.ceil(chars.length / lines.length);
-          const even = [];
-          for (let k = 0; k < chars.length; k += per) even.push(chars.slice(k, k + per).join(''));
-          const use = (even.length === lines.length && even.every((ln) => g.measureText(ln).width <= maxW)) ? even : lines;
-          // 한 글자씩 세로로 쪼개지면 앞뒤 말줄임이 더 잘 구분됨
-          if (use.some((ln) => ln.length === 1) && chars.length > maxLines) {
-            skinny = { fs, use };
-            continue;
+          const w = measureFs(fs, s);
+          let sx = 1;
+          if (w > maxW) {
+            sx = maxW / w;
+            if (sx < minSx) continue;
           }
-          return { lines: use, fs };
+          const score = a * 10000 + b * 100 + sx * 10;
+          if (score > bestScore) { bestScore = score; best = { s, scaleX: sx }; }
         }
       }
-      g.font = `${small}px ${FONT}`;
-      // 여러 줄로 한 글자씩 쌓느니, 줄 수를 줄여 앞뒤를 남김
-      const lines = [];
-      const budget = Math.max(1, maxLines);
-      if (budget === 1) return { lines: [ellipsisEnds(txt, maxW)], fs: small };
-      const mid = Math.ceil(chars.length / 2);
-      const top = ellipsisEnds(chars.slice(0, mid).join(''), maxW);
-      const bot = ellipsisEnds(chars.slice(mid).join(''), maxW);
-      if (top && bot && top !== '…') return { lines: [top, bot], fs: small };
-      return { lines: [ellipsisEnds(txt, maxW)], fs: small };
+      return best || { s: '…', scaleX: 1 };
+    }
+    function packName(txt, maxW, maxLines, fsHi) {
+      txt = String(txt || '');
+      const chars = Array.from(txt);
+      const top = Math.max(14, fsHi || 14);
+      const minSx = 0.58;
+      for (let fs = top; fs >= 14; fs--) {
+        if (measureFs(fs, txt) <= maxW) return { lines: [txt], fs, scaleX: 1, full: true };
+      }
+      // 줄 나누기: 앞은 접두, 마지막 줄에 남은 접미(숫자 포함)를 모음. 한 글자 줄 금지.
+      function splitName(nL) {
+        if (nL <= 1) return [chars.join('')];
+        if (chars.length < nL * 2 && chars.length > nL) return null;
+        const base = Math.floor(chars.length / nL), extra = chars.length % nL;
+        const lines = [];
+        let i = 0;
+        for (let k = 0; k < nL; k++) {
+          const take = base + (k === nL - 1 ? extra : 0);
+          if (take <= 0) return null;
+          lines.push(chars.slice(i, i + take).join(''));
+          i += take;
+        }
+        if (lines.some((ln) => Array.from(ln).length === 1) && chars.length > nL) return null;
+        return lines;
+      }
+      let best = null;
+      for (let nL = 1; nL <= maxLines; nL++) {
+        const lines = splitName(nL);
+        if (!lines) continue;
+        if (lines.length > maxLines) continue;
+        const need = Math.max(...lines.map((ln) => measureFs(14, ln)));
+        const sx = Math.min(1, maxW / Math.max(1, need));
+        if (sx >= minSx) {
+          const score = sx * 200 + (nL === 1 ? 40 : 0) + (Math.min(...lines.map((ln) => Array.from(ln).length)) >= 2 ? 20 : 0) - nL;
+          if (!best || score > best.score) best = { lines, fs: 14, scaleX: sx, full: true, score };
+        }
+      }
+      if (best) return best;
+      // 다 못 넣으면 앞줄은 접두, 마지막 줄만 앞 우선 말줄임
+      for (let nL = maxLines; nL >= 1; nL--) {
+        for (let per = 3; per >= 2; per--) {
+          const headN = per * (nL - 1);
+          if (nL === 1 || headN <= 0 || headN >= chars.length) continue;
+          const head = [];
+          for (let i = 0; i < headN; i += per) head.push(chars.slice(i, i + per).join(''));
+          const need = Math.max(...head.map((ln) => measureFs(14, ln)));
+          let sx = need <= maxW ? 1 : maxW / Math.max(1, need);
+          if (sx < minSx) continue;
+          const ell = ellipsisPrefixFirst(chars.slice(headN).join(''), maxW, 14, minSx);
+          sx = Math.min(sx, ell.scaleX);
+          return { lines: head.concat([ell.s]), fs: 14, scaleX: sx, full: false };
+        }
+      }
+      const ell = ellipsisPrefixFirst(txt, maxW, 14, minSx);
+      return { lines: [ell.s], fs: 14, scaleX: ell.scaleX, full: false };
+    }
+    function withBadge(fit, slot, maxW) {
+      const badge = String(slot);
+      const lines = fit.lines.slice();
+      const last = (lines[lines.length - 1] || '') + '·' + badge;
+      const sx = scaleToFit(14, last, maxW, 0.5);
+      if (sx > 0) return { lines: lines.slice(0, -1).concat([last]), fs: 14, scaleX: Math.min(fit.scaleX || 1, sx), full: false, badge };
+      if (lines.length < 4) return { lines: lines.concat([badge]), fs: 14, scaleX: fit.scaleX || 1, full: false, badge };
+      return { lines: lines.slice(0, -1).concat([badge]), fs: 14, scaleX: fit.scaleX || 1, full: false, badge };
+    }
+    // 칸마다 보이는 문자열(줄 이어붙임)이 서로 다르게. 앞 보존 우선, 안 되면 앞뒤 조합, 그래도 같으면 자리 번호 배지.
+    function layoutUniqueNames(items, maxW, maxLines, fsHi) {
+      const packed = items.map((it) => packName(it.name, maxW, maxLines, fsHi));
+      if (new Set(packed.map((f) => f.lines.join(''))).size === packed.length) return packed;
+      const taken = new Set();
+      return items.map((it, i) => {
+        const cands = [packed[i]];
+        const chars = Array.from(it.name);
+        for (let a = chars.length; a >= 1; a--) {
+          for (let b = 0; a + b < chars.length; b++) {
+            const s = chars.slice(0, a).join('') + '…' + chars.slice(chars.length - b).join('');
+            const sx = scaleToFit(14, s, maxW, 0.55);
+            if (sx > 0) cands.push({ lines: [s], fs: 14, scaleX: sx, full: false });
+          }
+        }
+        for (const c of cands.slice()) cands.push(withBadge(c, it.slot, maxW));
+        let best = null, bs = -1e12;
+        for (const c of cands) {
+          const v = c.lines.join('');
+          if (taken.has(v)) continue;
+          let sc = (c.full ? 50000 : 0) + (c.badge ? 0 : 2000) + (c.scaleX || 1) * 100;
+          const first = c.lines[0] || '';
+          sc += first.split('…')[0].length * 80;
+          if (sc > bs) { bs = sc; best = c; }
+        }
+        if (!best) best = withBadge(packed[i], it.slot, maxW);
+        taken.add(best.lines.join(''));
+        return best;
+      });
     }
     function rr(x, y, w, h, r) {
       g.beginPath();
@@ -255,10 +379,21 @@
     }
     function playerAt(col) { return D.players.find((pl) => pl.pk === col) || null; }
     function drawStartCells(G, cw) {
-      const pad = D.n > 9 ? 1.5 : 3;
+      const pad = D.n > 9 ? 0.5 : 3;
       const sl = slotsOf();
       const cn = colN();
       const sw = W / cn;
+      const cellW = Math.min(cw, sw) - pad * 2;
+      const bigN = D.n > 9;
+      const nameMax = bigN ? 4 : 2;
+      const named = [];
+      for (let i = 0; i < D.n; i++) {
+        const pl = playerAt(i);
+        if (pl) named.push({ i, name: pl.n, slot: i + 1 });
+      }
+      const uniq = layoutUniqueNames(named, Math.max(8, cellW), nameMax, bigN ? 14 : 16);
+      const nameFit = {};
+      named.forEach((it, k) => { nameFit[it.i] = uniq[k]; });
       for (let i = 0; i < D.n; i++) {
         const mid = colX(sl[i]);
         const w = Math.min(cw, sw) - pad * 2, x = mid - w / 2, y = 4, h = G.head - 6;
@@ -286,11 +421,10 @@
         if (pl) {
           const poH = 16;
           const nameTop = y + (big ? 22 : 24), nameBot = y + h - 4 - poH;
-          let tn = fitText(pl.n, w - 2, big ? 3 : 2, big ? 14 : 16, 14);
-          g.font = `${tn.fs}px ${FONT}`;
+          const tn = nameFit[i] || packName(pl.n, w, big ? 4 : 2, big ? 14 : 16);
           const lh = tn.fs + 1;
           const cy = (nameTop + nameBot) / 2;
-          tn.lines.forEach((ln, j) => g.fillText(ln, x + w / 2, cy + (j - (tn.lines.length - 1) / 2) * lh));
+          tn.lines.forEach((ln, j) => fillFitted(ln, x + w / 2, cy + (j - (tn.lines.length - 1) / 2) * lh, tn.fs, tn.scaleX));
           // N번째: 8·4인은 '3번째', 12인은 칸이 좁아 두 줄('3' / '번째') 또는 '3번'
           g.font = `14px ${FONT}`;
           g.fillStyle = pl ? 'rgba(26,21,32,.8)' : ink;
@@ -309,7 +443,7 @@
       }
     }
     function drawBottomCells(G, cw) {
-      const pad = D.n > 9 ? 1.5 : 3;
+      const pad = D.n > 9 ? 0.5 : 3;
       const now = performance.now();
       for (let i = 0; i < D.n; i++) {
         const sl = slotsOf();
@@ -340,10 +474,9 @@
           g.fillText('?', x + w / 2, y + h / 2 + 1);
         } else {
           g.fillStyle = isWin ? '#2a1400' : '#cfe8d6';
-          const t = fitText(bottom[i], w - 4, D.n > 9 ? 2 : 3, D.n > 9 ? 14 : 16, 14);
-          g.font = `${t.fs}px ${FONT}`;
+          const t = fitLabel(bottom[i], w, D.n > 9 ? 2 : 3, D.n > 9 ? 14 : 16);
           const lh = t.fs + 1;
-          t.lines.forEach((ln, j) => g.fillText(ln, x + w / 2, y + h / 2 + (j - (t.lines.length - 1) / 2) * lh));
+          t.lines.forEach((ln, j) => fillFitted(ln, x + w / 2, y + h / 2 + (j - (t.lines.length - 1) / 2) * lh, t.fs, t.scaleX));
           if (isWin && age < FLIP_WIN) {
             g.globalAlpha = 0.85 * (1 - age / FLIP_WIN);
             rr(x - 3, y - 3, w + 6, h + 6, 10);

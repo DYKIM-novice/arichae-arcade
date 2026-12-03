@@ -1064,6 +1064,8 @@
         canFast: !!(S.room && S.room.canFast), elapsed: rv ? revealElapsed(rv) : 0,
         rateFromEl: rv ? rv.rateFromEl : null, rateFrom: rv ? rv.rateFrom : null,
         mine: rv && rv.res ? (rv.res.find((r) => r.id === S.pid) || null) : null, win: rv && rv.win ? rv.win : null,
+        bottom: rv && rv.bottom ? rv.bottom : null,
+        names: (S.room && S.room.players) ? S.room.players.map((p) => ({ id: p.id, n: p.n, pk: p.pk })) : [],
         banner: (($('#g-status') && $('#g-status').textContent) || '').replace(/\s+/g, ' ').trim(), spoil: $('#g-status') && $('#g-status').dataset.spoil === '1' };
     },
   };

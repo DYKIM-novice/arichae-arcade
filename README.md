@@ -210,7 +210,7 @@ Render가 알아서 새 버전으로 다시 켜요(1~2분). 그동안 하던 방
 - **음원**: 배경음·효과음은 모두 **CC0 음원 파일**(`static/audio/drink/`, 출처·라이선스 `LICENSES/audio_sources.md`, 만드는 법 `python3 tools/drink_build_audio.py`)이에요. 코드로 합성한 소리·MIDI 는 쓰지 않아요. 홈 화면 앱(서비스 워커)에서는 처음 들을 때 저장해 둬요. 드럼롤은 작게 시작해 점점 커지고, 도착 스네어는 또렷하게 울려요.
 - **v3.1**: 결과가 늦게 오거나 중간에 다시 들어와도 결과 표를 바로 열지 않고 약 1.5초로 줄인 뒤집기를 보여 줘요. 내 결과 배너·진동·팡파르는 칸이 뒤집히는 애니메이션(180ms)이 끝난 뒤에만 바뀌어요. 방장은 공개 중 「빠르게」(모든 기기 2배속)와 「건너뛰기」(결과 표로 바로, 기기가 같은 결과를 받음)를 쓸 수 있어요. 구슬은 직접 그린 캐릭터이고, 기다릴 때 숨쉬고 착지할 때 살짝 튀어요. 캔버스 번호·이름·라벨·N번째는 14px 이상이에요.
 - **v3.2**: 빠르게 보기는 서버 벽시계와 전환 시 경과(`rateFrom`·`rateFromEl`)로 모든 기기가 같은 시각을 계산합니다. pong을 기다리지 않아도 착지·뒤집기·결과 표가 맞춰집니다. 뒤집는 중에 건너뛰면 남은 소리·진동·번쩍임을 끊고 배너를 최종 결과로 바꿉니다. 긴 이름은 앞뒤를 남긴 말줄임으로 구분합니다.
-- 시험: `python3 tools/drink_test.py` · `node tools/drink_browser_check.js http://127.0.0.1:<포트>` · `node qa/reveal_latency.js http://127.0.0.1:<포트>` · `node qa/fast_sync.js http://127.0.0.1:<포트>`(pong 차단 빠르게 동기·flip 중 건너뛰기)
+- 시험: `python3 tools/drink_test.py` · `node tools/drink_browser_check.js http://127.0.0.1:<포트>` · `node qa/reveal_latency.js http://127.0.0.1:<포트>` · `node qa/fast_sync.js http://127.0.0.1:<포트>`(pong 차단 빠르게 동기·flip 중 건너뛰기) · `node qa/canvas_labels.js http://127.0.0.1:<포트>`(360·390×2/4/8/12인 결과 라벨 원문·긴 이름 중복 0)
 
 ### 💾 방 저장 (서버가 다시 켜져도 그대로)
 
