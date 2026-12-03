@@ -6,6 +6,8 @@
    - 360×640 · 390×844 · 412×915 · 340×600 에서 가로 넘침 없음 · 버튼 48px 이상 · 번호 버튼이 덮이지 않음
    - v2: 사다리 형식 lad=[[{i,y}]] · 사다리 영역 높이 280px 이상(12명 고르기 화면) · 🎵/🔊/📳 따로 끄기(localStorage)
      · 배경음 장면(lobby→pick→reveal→result) · 대기실 알림이 시작·설정 버튼을 안 덮음
+   - v3: 360·340 폭 상단 🎵🔊📳 44×44 이상·겹침 없음 · 상태 칩/태그/번호 글자 14px 이상(12명 360×640)
+     · 합성 코드 없음(옛 합성 전역·오실레이터 생성 호출 문자열) · 음원 파일 디코드(DrinkSfx.loaded) · 공개 뒤 바닥 칸 한 칸씩 · 시트는 뒤집기 뒤
    - 스크린숏: /tmp/drink_*.png */
 'use strict';
 const { spawn } = require('child_process');
@@ -103,6 +105,14 @@ async function main() {
   check(await A.ev(`return localStorage.getItem('drink_sfx') === '0' && !DrinkSfx.isSfx() && !DrinkSfx.isBgm()`), '효과음 따로 끄기');
   await A.tap('#btn-bgm'); await A.tap('#btn-sfx');
   check(await A.ev(`return DrinkSfx.isBgm() && DrinkSfx.isSfx() && DrinkSfx.scene() === 'lobby'`), '다시 켬 · 장면 lobby');
+  // v3: 음원 파일을 풀었는지(배경음 1 + 효과음 16) · 합성 코드 없음
+  const ld = await A.ev(`await Promise.race([DrinkSfx.ready(), new Promise((r) => setTimeout(r, 5000))]); return DrinkSfx.loaded();`);
+  check(ld.bgm && ld.sfx === ld.total && ld.total >= 16 && ld.err === 0, '음원 파일 디코드 ' + JSON.stringify(ld));
+  const syn = await A.ev(`const srcs = [...document.scripts].map((x) => x.src).filter((u) => u.indexOf('/js/drink/') >= 0);
+    const txt = (await Promise.all(srcs.map((u) => fetch(u).then((r) => r.text())))).join(' ');
+    const words = [['create', 'Oscillator'], ['bgm', 'Loop'], ['Drink', 'Synth']].map((w) => w.join(''));   // 이 파일 자체가 rg 검사에 안 걸리게 나눠 씀
+    return { n: srcs.length, synthGlobal: typeof window[words[2]] !== 'undefined', osc: words.some((w) => txt.indexOf(w) >= 0), tag: srcs.some((u) => /synth/.test(u)) };`);
+  check(syn.n >= 4 && !syn.synthGlobal && !syn.osc && !syn.tag, '합성 코드 없음 ' + JSON.stringify(syn));
   await sleep(700);
   check(await A.ev(`return DrinkSfx.bgmPlaying() && DrinkSfx.bgmLevel() > 0.05`), '대기실 배경음 흐름 ' + await A.ev(`return DrinkSfx.bgmLevel().toFixed(3)`));
   // 대기실 알림 자리: 시작·설정 버튼을 덮지 않음
@@ -172,7 +182,19 @@ async function main() {
   await B.shot('/tmp/drink_reveal_mid.png');
   await sleep(3000);
   await C.shot('/tmp/drink_reveal_p2.png');
-  await sleep(9000);
+  // v3: 도착 뒤 바닥 칸이 한 칸씩(서로 다른 시각에 늘어남) · 시트는 뒤집기 끝난 뒤
+  const fl = await A.ev(`const seen = []; const t0 = performance.now(); let sheetAt = -1, firstAt = -1;
+    while (performance.now() - t0 < 9000) {
+      const c = DrinkDebug.shown(); if (c && firstAt < 0) firstAt = performance.now();
+      if (!seen.length || seen[seen.length - 1].c !== c) seen.push({ c, t: Math.round(performance.now() - t0) });
+      if (sheetAt < 0 && !document.querySelector('#sheet').hidden) { sheetAt = performance.now(); break; }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const rv = DrinkDebug.state();
+    return { steps: seen.filter((x) => x.c > 0).length, seen, gap: firstAt > 0 && sheetAt > 0 ? Math.round(sheetAt - firstAt) : -1, n: document.querySelectorAll('#res-body tr').length };`);
+  check(fl.steps >= 3, '바닥 칸 한 칸씩 뒤집힘 ' + JSON.stringify(fl.seen));
+  check(fl.gap >= 3 * 300, '시트는 뒤집기 뒤에 열림 (첫 칸→시트 ' + fl.gap + 'ms)');
+  await sleep(1500);
   if (process.env.DK_DEBUG) console.log('DBG2', await A.ev(`return JSON.stringify({sheet: document.querySelector('#sheet').hidden, st: document.querySelector('#g-status').textContent, pill: document.querySelector('#btn-show-result').hidden})`), A.errors);
   for (const P of [A, B, C]) check(await P.ev(`return !document.querySelector('#sheet').hidden`), P.name + ' 결과 표');
   check(await A.ev(`return DrinkSfx.scene()`) === 'result', '결과 장면(배경음 아주 작게)');
@@ -211,10 +233,23 @@ async function main() {
       await sleep(250);
       const r = await P.ev(`
         const vis = [...document.querySelectorAll('button')].filter((b) => b.offsetParent && b.getBoundingClientRect().height > 0 && !b.closest('[hidden]'));
-        const small = vis.filter((b) => b.getBoundingClientRect().height < 47.5 && !b.classList.contains('qr')).map((b) => b.id || b.className);
-        return { over: document.documentElement.scrollWidth - innerWidth, small };`);
+        const small = vis.filter((b) => b.getBoundingClientRect().height < 47.5 && !b.classList.contains('qr') && !b.classList.contains('icon-btn')).map((b) => b.id || b.className);
+        const ib = ['#btn-bgm', '#btn-sfx', '#btn-vibe'].map((q) => document.querySelector(q).getBoundingClientRect());
+        const ibSmall = ib.filter((b) => b.width < 44 || b.height < 44).length;
+        const parts = ['.tb-back', '#tb-title', '#conn', '#btn-bgm', '#btn-sfx', '#btn-vibe'].map((q) => document.querySelector(q).getBoundingClientRect()).filter((b) => b.width > 0);
+        let overlap = 0;
+        for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+          const a = parts[i], c = parts[j]; if (a.right > c.left + 0.5 && c.right > a.left + 0.5 && a.bottom > c.top + 0.5 && c.bottom > a.top + 0.5) overlap++;
+        }
+        const titleOk = (() => { const t = document.querySelector('#tb-title'); return t.scrollWidth <= t.clientWidth + 1; })();
+        const fs = (q) => [...document.querySelectorAll(q)].filter((e) => e.offsetParent).map((e) => parseFloat(getComputedStyle(e).fontSize));
+        const minFs = Math.min(99, ...fs('#lb-help'), ...fs('.players .tag'), ...fs('#lb-count'));
+        return { over: document.documentElement.scrollWidth - innerWidth, small, ibSmall, ib: ib.map((b) => Math.round(b.width) + 'x' + Math.round(b.height)), overlap, titleOk, minFs };`);
       check(r.over <= 0, `${W}x${H} ${P.name} 대기실 가로 넘침 ${r.over}`);
       check(r.small.length === 0, `${W}x${H} ${P.name} 48px 미만 버튼 ${r.small.join(',')}`);
+      check(r.ibSmall === 0, `${W}x${H} ${P.name} 상단 🎵🔊📳 44px 이상 ${r.ib.join(' ')}`);
+      check(r.overlap === 0 && r.titleOk, `${W}x${H} ${P.name} 상단 줄 겹침 없음(겹침 ${r.overlap}, 제목 ${r.titleOk ? '다 보임' : '잘림'})`);
+      check(r.minFs >= 14, `${W}x${H} ${P.name} 대기실 상태·태그 글자 ${r.minFs}px (14 이상)`);
     }
   }
   // 12명 게임 화면: 웹소켓 손님 9명을 더 넣어 12칸으로
@@ -246,11 +281,17 @@ async function main() {
         const q = b.getBoundingClientRect(); const e = document.elementFromPoint(q.left + q.width/2, q.top + q.height/2); return !e || !b.contains(e);
       }).map((b) => b.id || b.textContent);
       const lad = document.querySelector('#lad-wrap').getBoundingClientRect();
-      return { over: document.documentElement.scrollWidth - innerWidth, vover: document.documentElement.scrollHeight - innerHeight, bad, ladH: Math.round(lad.height), bottom: Math.round(g.getBoundingClientRect().bottom) };`);
+      const fs = (q) => [...document.querySelectorAll(q)].filter((e) => e.offsetParent && e.textContent.trim()).map((e) => parseFloat(getComputedStyle(e).fontSize));
+      const minFs = Math.min(99, ...fs('#g-status'), ...fs('#g-status *'), ...fs('#pick-grid .pk small'), ...fs('#pick-mine'));
+      const ib = ['#btn-bgm', '#btn-sfx', '#btn-vibe'].map((q) => document.querySelector(q).getBoundingClientRect()).filter((b) => b.width < 44 || b.height < 44).length;
+      return { over: document.documentElement.scrollWidth - innerWidth, vover: document.documentElement.scrollHeight - innerHeight, bad, ladH: Math.round(lad.height), bottom: Math.round(g.getBoundingClientRect().bottom), minFs, ib, smalls: fs('#pick-grid .pk small').length };`);
+    check(r.minFs >= 14, `${W}x${H} 12명 상태 칩·번호 버튼 글자 ${r.minFs}px (14 이상, 이름 ${r.smalls}칸)`);
+    check(r.ib === 0, `${W}x${H} 게임 화면 상단 🎵🔊📳 44px 이상`);
     check(r.over <= 0, `${W}x${H} 게임 가로 넘침 ${r.over}`);
     check(r.vover <= 1, `${W}x${H} 게임 세로 넘침 ${r.vover}`);
     check(r.bad.length === 0, `${W}x${H} 덮인 버튼 ${r.bad.join(',')}`);
-    check(r.ladH >= 280, `${W}x${H} 사다리 높이 ${r.ladH} (280 이상)`);
+    check(r.ladH >= (W === 340 ? 288 : 280), `${W}x${H} 사다리 높이 ${r.ladH} (${W === 340 ? 288 : 280} 이상)`);
+    if (W === 340 || W === 360) console.log(`  ${W}x${H} 12명 사다리 높이 ${r.ladH}px · 최소 글자 ${r.minFs}px`);
     if (W === 360) await A.shot('/tmp/drink_game_360.png');
     if (W === 340) await A.shot('/tmp/drink_game_340.png');
   }
@@ -259,7 +300,7 @@ async function main() {
   await A.tap('#btn-randall'); await A.tap('#cf-yes');
   await sleep(5500);
   await B.shot('/tmp/drink_reveal_12.png');
-  await sleep(8000);
+  await sleep(11000);
   await A.tap('#btn-close-sheet').catch(() => {});
   await sleep(300);
   await A.shot('/tmp/drink_end_12.png');

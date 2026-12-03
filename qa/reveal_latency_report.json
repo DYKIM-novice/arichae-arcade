@@ -1,0 +1,2024 @@
+{
+ "base": "http://127.0.0.1:8777",
+ "at": "2026-12-03T12:29:20.273Z",
+ "runs": [
+  {
+   "n": 6,
+   "w": 2,
+   "phones": [
+    {
+     "name": "폰0",
+     "delay": 0,
+     "mine": {
+      "id": "c3890f5069",
+      "s": 3,
+      "e": 4,
+      "l": "통과",
+      "w": 0
+     },
+     "flip": 2720,
+     "arriveRel": 0,
+     "resLeadMs": 2983,
+     "flipStartDelayMs": 1,
+     "shownSteps": [
+      {
+       "c": 1,
+       "t": 20
+      },
+      {
+       "c": 2,
+       "t": 300
+      },
+      {
+       "c": 3,
+       "t": 1034
+      },
+      {
+       "c": 4,
+       "t": 1334
+      },
+      {
+       "c": 5,
+       "t": 2050
+      },
+      {
+       "c": 6,
+       "t": 2351
+      }
+     ],
+     "flash": [
+      {
+       "t": 2041,
+       "cls": "flash go"
+      }
+     ],
+     "vib": [
+      {
+       "t": -11812,
+       "p": 30
+      },
+      {
+       "t": -5699,
+       "p": 25
+      },
+      {
+       "t": 2041,
+       "p": 60
+      }
+     ],
+     "sfx": [
+      {
+       "k": "other",
+       "t": -11892,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11853,
+       "played": true
+      },
+      {
+       "k": "drum",
+       "t": -11812,
+       "played": true
+      },
+      {
+       "k": "roll",
+       "t": -11812,
+       "played": true
+      },
+      {
+       "k": "bed",
+       "t": -10317,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -9366,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8883,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7800,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7500,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7149,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6916,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6716,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6500,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6316,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6083,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -5883,
+       "played": true
+      },
+      {
+       "k": "whoosh",
+       "t": -5699,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4432,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4250,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4066,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3850,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3466,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3033,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2983,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2766,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2483,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -1950,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -1183,
+       "played": true
+      },
+      {
+       "k": "stop",
+       "t": 0,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 14,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 300,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 300,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1020,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1320,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 1320,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2040,
+       "played": true
+      },
+      {
+       "k": "fanfare",
+       "t": 2041,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2340,
+       "played": true
+      },
+      {
+       "k": "cheer",
+       "t": 3040,
+       "played": true
+      }
+     ],
+     "sheetOpenRel": 3041
+    },
+    {
+     "name": "폰300",
+     "delay": 300,
+     "mine": {
+      "id": "d34ddb608a",
+      "s": 4,
+      "e": 0,
+      "l": "통과",
+      "w": 0
+     },
+     "flip": 2720,
+     "arriveRel": 0,
+     "resLeadMs": 2683,
+     "flipStartDelayMs": 0,
+     "shownSteps": [
+      {
+       "c": 1,
+       "t": 19
+      },
+      {
+       "c": 2,
+       "t": 317
+      },
+      {
+       "c": 3,
+       "t": 1033
+      },
+      {
+       "c": 4,
+       "t": 1333
+      },
+      {
+       "c": 5,
+       "t": 2050
+      },
+      {
+       "c": 6,
+       "t": 2351
+      }
+     ],
+     "flash": [
+      {
+       "t": 15,
+       "cls": "flash go"
+      }
+     ],
+     "vib": [
+      {
+       "t": -11512,
+       "p": 30
+      },
+      {
+       "t": -5699,
+       "p": 25
+      },
+      {
+       "t": 15,
+       "p": 60
+      }
+     ],
+     "sfx": [
+      {
+       "k": "other",
+       "t": -12795,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11592,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11552,
+       "played": true
+      },
+      {
+       "k": "drum",
+       "t": -11512,
+       "played": true
+      },
+      {
+       "k": "roll",
+       "t": -11512,
+       "played": true
+      },
+      {
+       "k": "bed",
+       "t": -10308,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -9882,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -9166,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8700,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8200,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7833,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7433,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7183,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6916,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6900,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6450,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6233,
+       "played": true
+      },
+      {
+       "k": "whoosh",
+       "t": -5700,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4533,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4333,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3950,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3650,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3200,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2900,
+       "played": true
+      },
+      {
+       "k": "stop",
+       "t": 0,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 15,
+       "played": true
+      },
+      {
+       "k": "fanfare",
+       "t": 15,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 300,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 300,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1020,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1320,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 1320,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2040,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2340,
+       "played": true
+      },
+      {
+       "k": "cheer",
+       "t": 3040,
+       "played": true
+      }
+     ],
+     "sheetOpenRel": 3041
+    },
+    {
+     "name": "폰800",
+     "delay": 800,
+     "mine": {
+      "id": "d41967456e",
+      "s": 0,
+      "e": 2,
+      "l": "통과",
+      "w": 0
+     },
+     "flip": 2720,
+     "arriveRel": 0,
+     "resLeadMs": 2183,
+     "flipStartDelayMs": 0,
+     "shownSteps": [
+      {
+       "c": 1,
+       "t": 19
+      },
+      {
+       "c": 2,
+       "t": 317
+      },
+      {
+       "c": 3,
+       "t": 1034
+      },
+      {
+       "c": 4,
+       "t": 1333
+      },
+      {
+       "c": 5,
+       "t": 2050
+      },
+      {
+       "c": 6,
+       "t": 2351
+      }
+     ],
+     "flash": [
+      {
+       "t": 1021,
+       "cls": "flash go"
+      }
+     ],
+     "vib": [
+      {
+       "t": -12280,
+       "p": [
+        20,
+        30,
+        20
+       ]
+      },
+      {
+       "t": -11012,
+       "p": 30
+      },
+      {
+       "t": -5699,
+       "p": 25
+      },
+      {
+       "t": 1020,
+       "p": 60
+      }
+     ],
+     "sfx": [
+      {
+       "k": "lock",
+       "t": -12280,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11092,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11052,
+       "played": true
+      },
+      {
+       "k": "drum",
+       "t": -11012,
+       "played": true
+      },
+      {
+       "k": "roll",
+       "t": -11012,
+       "played": true
+      },
+      {
+       "k": "bed",
+       "t": -10285,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -9032,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8533,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7566,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7049,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6583,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6333,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -5966,
+       "played": true
+      },
+      {
+       "k": "whoosh",
+       "t": -5699,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4550,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4383,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4217,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4033,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3850,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3550,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3349,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3050,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2683,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2400,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -1133,
+       "played": true
+      },
+      {
+       "k": "stop",
+       "t": 0,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 14,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 300,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 300,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1020,
+       "played": true
+      },
+      {
+       "k": "fanfare",
+       "t": 1021,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1320,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 1320,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2040,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2340,
+       "played": true
+      },
+      {
+       "k": "cheer",
+       "t": 3040,
+       "played": true
+      }
+     ],
+     "sheetOpenRel": 3041
+    }
+   ],
+   "checks": [
+    {
+     "ok": true,
+     "label": "6명 당첨 2개 설정 (2)"
+    },
+    {
+     "ok": true,
+     "label": "6명 입장 (6)"
+    },
+    {
+     "ok": true,
+     "label": "6명 스크린숏에서 칸 수가 늘어남 1@169 → 4@1399 → 6@2809"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰0 flip 공식 2720ms (당첨 2)"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰0 (a) 한 칸씩 뒤집힘 6번/6칸"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰0 (b) #flash 활성 [{\"t\":2041,\"cls\":\"flash go\"}]"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰0 (c) 내 칸 진동 60 · 기록 [60]"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰0 (d) 시트 3041ms ≥ flip 2720ms"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰0 (e) 효과음 stop 1 · flip 6/6 · alarm 2/2 · fanfare 1 · cheer 1"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰0 (f) 결과는 도착 2983ms 전 · 뒤집기 시작 지연 1ms"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰0 음원 실제 재생(파일 디코드됨)"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰300 flip 공식 2720ms (당첨 2)"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰300 (a) 한 칸씩 뒤집힘 6번/6칸"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰300 (b) #flash 활성 [{\"t\":15,\"cls\":\"flash go\"}]"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰300 (c) 내 칸 진동 60 · 기록 [60]"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰300 (d) 시트 3041ms ≥ flip 2720ms"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰300 (e) 효과음 stop 1 · flip 6/6 · alarm 2/2 · fanfare 1 · cheer 1"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰300 (f) 결과는 도착 2683ms 전 · 뒤집기 시작 지연 0ms"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰300 음원 실제 재생(파일 디코드됨)"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰800 flip 공식 2720ms (당첨 2)"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰800 (a) 한 칸씩 뒤집힘 6번/6칸"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰800 (b) #flash 활성 [{\"t\":1021,\"cls\":\"flash go\"}]"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰800 (c) 내 칸 진동 60 · 기록 [60]"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰800 (d) 시트 3041ms ≥ flip 2720ms"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰800 (e) 효과음 stop 1 · flip 6/6 · alarm 2/2 · fanfare 1 · cheer 1"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰800 (f) 결과는 도착 2183ms 전 · 뒤집기 시작 지연 0ms"
+    },
+    {
+     "ok": true,
+     "label": "6명 폰800 음원 실제 재생(파일 디코드됨)"
+    }
+   ],
+   "shots": [
+    {
+     "file": "/tmp/dk_rl_6_0.png",
+     "age": 169,
+     "shown": 1
+    },
+    {
+     "file": "/tmp/dk_rl_6_1.png",
+     "age": 1399,
+     "shown": 4
+    },
+    {
+     "file": "/tmp/dk_rl_6_2.png",
+     "age": 2809,
+     "shown": 6
+    }
+   ]
+  },
+  {
+   "n": 12,
+   "w": 3,
+   "phones": [
+    {
+     "name": "폰0",
+     "delay": 0,
+     "mine": {
+      "id": "aee5f00e2e",
+      "s": 2,
+      "e": 2,
+      "l": "당첨🍺",
+      "w": 1
+     },
+     "flip": 4940,
+     "arriveRel": 0,
+     "resLeadMs": 2967,
+     "flipStartDelayMs": 0,
+     "shownSteps": [
+      {
+       "c": 1,
+       "t": 17
+      },
+      {
+       "c": 2,
+       "t": 317
+      },
+      {
+       "c": 3,
+       "t": 602
+      },
+      {
+       "c": 4,
+       "t": 1333
+      },
+      {
+       "c": 5,
+       "t": 1633
+      },
+      {
+       "c": 6,
+       "t": 1933
+      },
+      {
+       "c": 7,
+       "t": 2650
+      },
+      {
+       "c": 8,
+       "t": 2950
+      },
+      {
+       "c": 9,
+       "t": 3667
+      },
+      {
+       "c": 10,
+       "t": 3967
+      },
+      {
+       "c": 11,
+       "t": 4266
+      },
+      {
+       "c": 12,
+       "t": 4566
+      }
+     ],
+     "flash": [
+      {
+       "t": 602,
+       "cls": "flash orange go"
+      }
+     ],
+     "vib": [
+      {
+       "t": -11803,
+       "p": 30
+      },
+      {
+       "t": -5700,
+       "p": 25
+      },
+      {
+       "t": 602,
+       "p": [
+        200,
+        80,
+        200,
+        80,
+        400
+       ]
+      }
+     ],
+     "sfx": [
+      {
+       "k": "other",
+       "t": -12126,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -12086,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -12046,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -12006,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11965,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11925,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11885,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11845,
+       "played": true
+      },
+      {
+       "k": "drum",
+       "t": -11803,
+       "played": true
+      },
+      {
+       "k": "roll",
+       "t": -11803,
+       "played": true
+      },
+      {
+       "k": "bed",
+       "t": -10308,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -9500,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8250,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7833,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7583,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7316,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6916,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6516,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -5967,
+       "played": true
+      },
+      {
+       "k": "whoosh",
+       "t": -5700,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4533,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4300,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3867,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3683,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2800,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2550,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2099,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -1333,
+       "played": true
+      },
+      {
+       "k": "stop",
+       "t": 0,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 6,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 300,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 600,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 600,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1320,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1621,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1920,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 1920,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2640,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2940,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 2940,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 3660,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 3960,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 4260,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 4560,
+       "played": true
+      },
+      {
+       "k": "cheer",
+       "t": 5260,
+       "played": true
+      }
+     ],
+     "sheetOpenRel": 5261
+    },
+    {
+     "name": "폰300",
+     "delay": 300,
+     "mine": {
+      "id": "aeefd6c267",
+      "s": 4,
+      "e": 3,
+      "l": "통과",
+      "w": 0
+     },
+     "flip": 4940,
+     "arriveRel": 0,
+     "resLeadMs": 2667,
+     "flipStartDelayMs": 0,
+     "shownSteps": [
+      {
+       "c": 1,
+       "t": 17
+      },
+      {
+       "c": 2,
+       "t": 316
+      },
+      {
+       "c": 3,
+       "t": 616
+      },
+      {
+       "c": 4,
+       "t": 1333
+      },
+      {
+       "c": 5,
+       "t": 1633
+      },
+      {
+       "c": 6,
+       "t": 1933
+      },
+      {
+       "c": 7,
+       "t": 2650
+      },
+      {
+       "c": 8,
+       "t": 2950
+      },
+      {
+       "c": 9,
+       "t": 3667
+      },
+      {
+       "c": 10,
+       "t": 3966
+      },
+      {
+       "c": 11,
+       "t": 4267
+      },
+      {
+       "c": 12,
+       "t": 4566
+      }
+     ],
+     "flash": [
+      {
+       "t": 1321,
+       "cls": "flash go"
+      }
+     ],
+     "vib": [
+      {
+       "t": -11503,
+       "p": 30
+      },
+      {
+       "t": -5700,
+       "p": 25
+      },
+      {
+       "t": 1321,
+       "p": 60
+      }
+     ],
+     "sfx": [
+      {
+       "k": "other",
+       "t": -11826,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11786,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11746,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11706,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11665,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11625,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11585,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11544,
+       "played": true
+      },
+      {
+       "k": "drum",
+       "t": -11503,
+       "played": true
+      },
+      {
+       "k": "roll",
+       "t": -11503,
+       "played": true
+      },
+      {
+       "k": "bed",
+       "t": -10303,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8533,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8133,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7850,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7583,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7333,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7066,
+       "played": true
+      },
+      {
+       "k": "whoosh",
+       "t": -5700,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4550,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4383,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4233,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3966,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3800,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3633,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3233,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2600,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2350,
+       "played": true
+      },
+      {
+       "k": "stop",
+       "t": 0,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 6,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 303,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 603,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 603,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1320,
+       "played": true
+      },
+      {
+       "k": "fanfare",
+       "t": 1321,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1620,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1920,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 1920,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2640,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2940,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 2940,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 3660,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 3960,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 4260,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 4560,
+       "played": true
+      },
+      {
+       "k": "cheer",
+       "t": 5260,
+       "played": true
+      }
+     ],
+     "sheetOpenRel": 5261
+    },
+    {
+     "name": "폰800",
+     "delay": 800,
+     "mine": {
+      "id": "b9335d6251",
+      "s": 0,
+      "e": 5,
+      "l": "당첨🍺",
+      "w": 1
+     },
+     "flip": 4940,
+     "arriveRel": 0,
+     "resLeadMs": 2167,
+     "flipStartDelayMs": 0,
+     "shownSteps": [
+      {
+       "c": 1,
+       "t": 17
+      },
+      {
+       "c": 2,
+       "t": 317
+      },
+      {
+       "c": 3,
+       "t": 600
+      },
+      {
+       "c": 4,
+       "t": 1333
+      },
+      {
+       "c": 5,
+       "t": 1633
+      },
+      {
+       "c": 6,
+       "t": 1921
+      },
+      {
+       "c": 7,
+       "t": 2650
+      },
+      {
+       "c": 8,
+       "t": 2950
+      },
+      {
+       "c": 9,
+       "t": 3666
+      },
+      {
+       "c": 10,
+       "t": 3966
+      },
+      {
+       "c": 11,
+       "t": 4266
+      },
+      {
+       "c": 12,
+       "t": 4567
+      }
+     ],
+     "flash": [
+      {
+       "t": 1921,
+       "cls": "flash orange go"
+      }
+     ],
+     "vib": [
+      {
+       "t": -12513,
+       "p": [
+        20,
+        30,
+        20
+       ]
+      },
+      {
+       "t": -11003,
+       "p": 30
+      },
+      {
+       "t": -5683,
+       "p": 25
+      },
+      {
+       "t": 1921,
+       "p": [
+        200,
+        80,
+        200,
+        80,
+        400
+       ]
+      }
+     ],
+     "sfx": [
+      {
+       "k": "lock",
+       "t": -12513,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11326,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11286,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11246,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11205,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11165,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11125,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11085,
+       "played": true
+      },
+      {
+       "k": "other",
+       "t": -11044,
+       "played": true
+      },
+      {
+       "k": "drum",
+       "t": -11003,
+       "played": true
+      },
+      {
+       "k": "roll",
+       "t": -11003,
+       "played": true
+      },
+      {
+       "k": "bed",
+       "t": -10278,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -9800,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -9266,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8883,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8866,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -8216,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7700,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -7333,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6983,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6783,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6433,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -6100,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -5950,
+       "played": true
+      },
+      {
+       "k": "whoosh",
+       "t": -5683,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4550,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -4367,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3916,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3733,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3566,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3200,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -3017,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -2800,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -1816,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -1067,
+       "played": true
+      },
+      {
+       "k": "tick",
+       "t": -867,
+       "played": true
+      },
+      {
+       "k": "stop",
+       "t": 0,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 6,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 300,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 600,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 600,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1321,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1620,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 1920,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 1920,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2640,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 2940,
+       "played": true
+      },
+      {
+       "k": "alarm",
+       "t": 2940,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 3660,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 3960,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 4260,
+       "played": true
+      },
+      {
+       "k": "flip",
+       "t": 4560,
+       "played": true
+      },
+      {
+       "k": "cheer",
+       "t": 5260,
+       "played": true
+      }
+     ],
+     "sheetOpenRel": 5261
+    }
+   ],
+   "checks": [
+    {
+     "ok": true,
+     "label": "12명 당첨 3개 설정 (3)"
+    },
+    {
+     "ok": true,
+     "label": "12명 입장 (12)"
+    },
+    {
+     "ok": true,
+     "label": "12명 스크린숏에서 칸 수가 늘어남 1@170 → 6@2490 → 12@5010"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰0 flip 공식 4940ms (당첨 3)"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰0 (a) 한 칸씩 뒤집힘 12번/12칸"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰0 (b) #flash 활성 [{\"t\":602,\"cls\":\"flash orange go\"}]"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰0 (c) 내 칸 진동 [200,80,200,80,400] · 기록 [[200,80,200,80,400]]"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰0 (d) 시트 5261ms ≥ flip 4940ms"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰0 (e) 효과음 stop 1 · flip 12/12 · alarm 3/3 · fanfare 0 · cheer 1"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰0 (f) 결과는 도착 2967ms 전 · 뒤집기 시작 지연 0ms"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰0 음원 실제 재생(파일 디코드됨)"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰300 flip 공식 4940ms (당첨 3)"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰300 (a) 한 칸씩 뒤집힘 12번/12칸"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰300 (b) #flash 활성 [{\"t\":1321,\"cls\":\"flash go\"}]"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰300 (c) 내 칸 진동 60 · 기록 [60]"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰300 (d) 시트 5261ms ≥ flip 4940ms"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰300 (e) 효과음 stop 1 · flip 12/12 · alarm 3/3 · fanfare 1 · cheer 1"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰300 (f) 결과는 도착 2667ms 전 · 뒤집기 시작 지연 0ms"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰300 음원 실제 재생(파일 디코드됨)"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰800 flip 공식 4940ms (당첨 3)"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰800 (a) 한 칸씩 뒤집힘 12번/12칸"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰800 (b) #flash 활성 [{\"t\":1921,\"cls\":\"flash orange go\"}]"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰800 (c) 내 칸 진동 [200,80,200,80,400] · 기록 [[200,80,200,80,400]]"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰800 (d) 시트 5261ms ≥ flip 4940ms"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰800 (e) 효과음 stop 1 · flip 12/12 · alarm 3/3 · fanfare 0 · cheer 1"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰800 (f) 결과는 도착 2167ms 전 · 뒤집기 시작 지연 0ms"
+    },
+    {
+     "ok": true,
+     "label": "12명 폰800 음원 실제 재생(파일 디코드됨)"
+    }
+   ],
+   "shots": [
+    {
+     "file": "/tmp/dk_rl_12_0.png",
+     "age": 170,
+     "shown": 1
+    },
+    {
+     "file": "/tmp/dk_rl_12_1.png",
+     "age": 2490,
+     "shown": 6
+    },
+    {
+     "file": "/tmp/dk_rl_12_2.png",
+     "age": 5010,
+     "shown": 12
+    }
+   ]
+  }
+ ],
+ "fails": [],
+ "passes": 54,
+ "failCount": 0
+}

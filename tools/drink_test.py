@@ -8,6 +8,8 @@
 - 재접속(토큰) · 잘못된 토큰 거절 · 공개 중 재접속하면 경과 시간(el) 합류
 - 다시하기(같은 설정으로 다시 / 사다리만 새로 섞기 / 대기실로)
 - 설정 검증(범위·라벨 길이·제어문자), 늦은 입장 관전, 빼기, 방장 승계, 방 코드 겹침 없음
+- v3: 결과는 구슬 도착 3초 전에만(푸시·재접속) · flip 시간 공식(ladder.js 와 같음) · 연출 중 다시하기/섞기/대기실 거절
+  · 편중 방지 균등 시뮬레이션(n=3~12 × 당첨 1..n-1 × 5000판, 끝 칸 빈도 평균 ±20%)
 """
 import asyncio
 import json
@@ -270,7 +272,7 @@ async def test_flow_and_secrecy():
     await call(host, {"t": "dkagain"})
     check(host.last("dkerr")["code"] == "not_ended", "연출 전 다시하기 거절")
     # 구슬 도착 직전(꼬리)에 결과 공개
-    advance(room.reveal_at + room.reveal_dur() - DK.REVEAL_TAIL_MS + 50 - DK.now())
+    advance(room.results_at() + 50 - DK.now())
     st = room.state_msg()
     rv = st.get("rv")
     check(rv is not None and len(rv.get("res") or []) == 5, "도착 직전 공개 결과 5명")
@@ -293,8 +295,8 @@ async def test_flow_and_secrecy():
     check(j and j.get("re") == 1 and j["pid"] == pid4, "토큰 재접속 성공")
     st = nw.last("dkstate")
     el = st["rv"]["el"]
-    check(st["phase"] == "reveal" and el >= room.reveal_dur() - DK.REVEAL_TAIL_MS - 200, f"공개 중 합류 el={el}")
-    check(st["rv"].get("res"), "재접속 시점에 결과가 함께 옴(도착 직전)")
+    check(st["phase"] == "reveal" and el >= DK.arrive_ms() - DK.REVEAL_RES_LEAD_MS - 200, f"공개 중 합류 el={el}")
+    check(st["rv"].get("res"), "재접속 시점에 결과가 함께 옴(도착 3초 전부터)")
     # 잘못된 토큰
     bad = FakeWS("bad")
     await call(bad, {"t": "dkrejoin", "room": code, "pid": pid4, "token": "0" * 24})
@@ -303,7 +305,7 @@ async def test_flow_and_secrecy():
     check(bad.last("dkerr")["code"] == "no_seat", "토큰 자료형 검사")
 
     # 연출이 아직 끝나기 전(꼬리 구간)이면 섞기 거절은 이미 위에서 확인. 끝까지 보낸 뒤 섞기.
-    advance(DK.REVEAL_TAIL_MS + 80)
+    advance(room.reveal_at + room.reveal_dur() + 80 - DK.now())
     check(room.reveal_ended(), "연출 종료")
     # 사다리만 새로 섞기: 선택 유지 · 새 사다리 · 바로 공개
     before = {s.pid: s.pick for s in room.players()}
@@ -314,14 +316,14 @@ async def test_flow_and_secrecy():
     # 섞기 직후(리드 중)에는 결과가 아직 없음 · 꼬리까지 보내야 보임
     rv_early = nw.last("dkstate").get("rv") or {}
     check("res" not in rv_early, "섞기 직후 결과 비노출")
-    advance(room.reveal_at + room.reveal_dur() - DK.REVEAL_TAIL_MS + 50 - DK.now())
+    advance(room.results_at() + 50 - DK.now())
     st = room.state_msg()
     rv = st["rv"]
     for r in rv["res"]:
         check(DK.trace(room.ladder, r["s"], room.n) == r["e"], "섞기 결과 일치")
 
     # 같은 설정으로 다시: 선택 초기화 · 선택 단계
-    advance(DK.REVEAL_TAIL_MS + 80)
+    advance(room.reveal_at + room.reveal_dur() + 80 - DK.now())
     for ws in wss[:4] + [nw]:
         ws.inbox.clear()
     await call(host, {"t": "dkagain"})
@@ -335,7 +337,15 @@ async def test_flow_and_secrecy():
             for sec in secrets_:
                 check(sec not in s, "다시 뒤 비밀 비노출")
 
-    # 대기실로
+    # 대기실로: 고르는 중·공개(연출) 중에는 거절, 결과 단계에서만(v3)
+    await call(host, {"t": "dklobby"})
+    check(room.phase == "pick" and host.last("dkerr")["code"] == "bad_phase", "고르는 중 대기실로 거절")
+    advance(DK.COUNTDOWN_MS + 10)
+    await call(host, {"t": "dkrandall"})
+    check(room.phase == "reveal", "다시: 공개")
+    await call(host, {"t": "dklobby"})
+    check(room.phase == "reveal" and host.last("dkerr")["code"] == "not_ended", "공개 중 대기실로 거절")
+    advance(room.reveal_at + room.reveal_dur() + 80 - DK.now())
     await call(host, {"t": "dklobby"})
     check(room.phase == "lobby" and room.ladder is None and room._bottom is None, "대기실로")
     check("lad" not in host.last("dkstate"), "대기실 상태엔 사다리 없음")
@@ -371,7 +381,7 @@ async def test_settings_and_labels():
     await call(host, {"t": "dkpick", "col": 0})
     await call(wss[1], {"t": "dkpick", "col": 1})
     check("res" not in (host.last("dkstate").get("rv") or {}), "설정 시험도 공개 초반 결과 비노출")
-    advance(room.reveal_at + room.reveal_dur() - DK.REVEAL_TAIL_MS + 50 - DK.now())
+    advance(room.results_at() + 50 - DK.now())
     rv = room.state_msg()["rv"]
     check(sorted(rv["bottom"]) == sorted([room.pens[0], room.ll]), "칸마다 벌칙 라벨 배치")
     check(rv["bottom"][rv["win"].index(1)] == room.pens[0], "당첨 칸 = 벌칙")
@@ -434,8 +444,11 @@ async def test_late_join_kick_host():
     advance(DK.SEAT_KEEP_MS + 1000)
     DK.housekeeping(DK.now())
     check(host_pid in room.seats, "판 중 끊긴 자리 유지")
-    # 대기실로 → 관전자 참가자로, 끊긴 자리는 시간 지나면 정리
-    await call(DK.ROOMS[code].seats[room.host].ws, {"t": "dklobby"})
+    # 대기실로 → 관전자 참가자로, 끊긴 자리는 시간 지나면 정리 (v3: 결과 단계에서만)
+    hws = DK.ROOMS[code].seats[room.host].ws
+    await call(hws, {"t": "dkrandall"})
+    advance(room.reveal_at + room.reveal_dur() + 80 - DK.now())
+    await call(hws, {"t": "dklobby"})
     check(not any(s.spec for s in room.seats.values()), "대기실: 관전자 → 참가자")
     for s in room.seats.values():
         if not s.on and s.disc_at:
@@ -504,10 +517,96 @@ async def test_misc():
     check(room.phase == "reveal", "남은 사람 전부 묻지마로 공개")
 
 
+def test_spread_uniform():
+    """v3: 당첨 칸이 양 끝으로 치우치지 않음 — n=3~12, 당첨 1..n-1, 각 5000판, 칸별 당첨 빈도.
+    끝 칸(0, n-1) 빈도가 평균 ±20% 안 · 한 덩어리 붙음 금지 유지.
+    예외: 당첨 n-1 개(꽝 1개)는 '한 덩어리 금지' 때문에 양 끝이 늘 당첨(피할 수 없음) → 그 사실만 확인."""
+    print("편중 방지 균등 시뮬레이션 (5000판씩)")
+    rng = random.Random(2026)
+    worst = (0.0, None)
+    for n in range(3, 13):
+        for w in range(1, n):
+            cnt = [0] * n
+            T = 5000
+            for _ in range(T):
+                out = DK.spread_labels([("당첨", True)] * w + [("통과", False)] * (n - w), rng)
+                win = [x[1] for x in out]
+                if w >= 2 and DK.win_block(win):
+                    check(False, f"한 덩어리 n={n} w={w}")
+                for k, x in enumerate(win):
+                    if x:
+                        cnt[k] += 1
+            mean = sum(cnt) / n
+            if w == n - 1:
+                check(cnt[0] == T and cnt[-1] == T, f"꽝 1개면 양 끝은 늘 당첨 n={n}")
+                continue
+            dev = max(abs(cnt[0] - mean), abs(cnt[-1] - mean)) / mean
+            if dev > worst[0]:
+                worst = (dev, (n, w))
+            check(dev <= 0.20, f"끝 칸 빈도 평균 ±20% n={n} w={w} ({dev:.3f}) {cnt}")
+    print(f"  끝 칸 최대 편차 {worst[0] * 100:.1f}% (n,w={worst[1]})")
+
+
+async def test_reveal_timing():
+    print("공개 시간표 v3 (결과 3초 전 · 한 칸씩 뒤집기 · 연출 중 거절)")
+    # 뒤집기 공식: 칸마다 300 · 당첨 720 · +80 (ladder.js 와 같음)
+    check(DK.flip_total_ms([True, False, False]) == 720 + 300 + 300 + 80, "flip 공식(목록)")
+    check(DK.flip_total_ms((12, 3)) == 12 * 300 + 3 * 720 - 3 * 300 + 80 == 4940, f"12명·당첨3 flip 4940ms ({DK.flip_total_ms((12, 3))})")
+    check(DK.arrive_ms() == 2 * DK.REVEAL_PAGE_MS + DK.REVEAL_TURN_MS, "도착 = 2페이지 + 넘김")
+    ladder_js = open(os.path.join(ROOT, "static", "js", "drink", "ladder.js"), encoding="utf-8").read()
+    check("FLIP_SLOT = 300, FLIP_WIN = 720, FLIP_PAD = 80" in ladder_js, "클라 ladder.js 와 같은 상수")
+    code, wss = await make_room(12, w=3)
+    host = wss[0]
+    room = DK.ROOMS[code]
+    await call(host, {"t": "dkstart"})
+    advance(DK.COUNTDOWN_MS + 10)
+    await call(host, {"t": "dkrandall"})
+    check(room.phase == "reveal", "12명 공개")
+    flip = DK.flip_total_ms(room._win)
+    check(flip == 4940, f"12명 실제 flip {flip}")
+    check(room.reveal_dur() == DK.arrive_ms() + flip + DK.REVEAL_SHEET_MS, "reveal_dur = 도착 + flip + 표 여유")
+    rv = host.last("dkstate")["rv"]
+    check(rv.get("arrive") == DK.arrive_ms() and rv.get("flip") == flip and rv.get("dur") == room.reveal_dur(), f"rv 에 arrive·flip·dur {rv}")
+    arrive_t = room.reveal_at + DK.arrive_ms()
+    check(room.results_at() == arrive_t - DK.REVEAL_RES_LEAD_MS == arrive_t - 3000, "결과 = 도착 3초 전")
+    advance(arrive_t - 3000 - 200 - DK.now())
+    check("res" not in room.state_msg()["rv"], "도착 3.2초 전엔 결과 없음")
+    DK.housekeeping(DK.now())
+    await flush()
+    check(all("res" not in (ws.last("dkstate").get("rv") or {}) for ws in wss), "도착 3.2초 전 푸시 없음")
+    advance(250)
+    DK.housekeeping(DK.now())
+    await flush()
+    check(all((ws.last("dkstate").get("rv") or {}).get("res") for ws in wss), "도착 3초 전 결과 푸시(모두)")
+    el = host.last("dkstate")["rv"]["el"]
+    check(DK.arrive_ms() - el >= 2900, f"결과는 도착보다 2.9초 이상 앞섬 (남은 {DK.arrive_ms() - el}ms)")
+    p5 = wss[5]
+    pid5 = DK.CONN[p5][1]
+    tok5 = room.seats[pid5].token
+    DK.on_close(p5)
+    await flush()
+    nw = FakeWS("p5b")
+    await call(nw, {"t": "dkrejoin", "room": code, "pid": pid5, "token": tok5})
+    check((nw.last("dkstate").get("rv") or {}).get("res"), "재접속(도착 3초 전 구간) 결과 포함")
+    advance(arrive_t + flip / 2 - DK.now())
+    for t in ("dkagain", "dkshuffle", "dklobby"):
+        await call(host, {"t": t})
+        check(host.last("dkerr")["code"] == "not_ended" and room.phase == "reveal", f"뒤집기 중 {t} 거절")
+    advance(arrive_t + flip + DK.REVEAL_SHEET_MS - 100 - DK.now())
+    await call(host, {"t": "dkagain"})
+    check(host.last("dkerr")["code"] == "not_ended", "표 여유 중 다시하기 거절")
+    advance(200)
+    await call(host, {"t": "dkshuffle"})
+    check(room.phase == "reveal" and room.round == 2, "연출 끝 뒤 섞기 허용")
+    check("res" not in (host.last("dkstate").get("rv") or {}), "섞기 직후 결과 없음")
+
+
 async def main():
     test_ladder_invariants()
     test_who()
     test_spread()
+    test_spread_uniform()
+    await test_reveal_timing()
     await test_flow_and_secrecy()
     await test_settings_and_labels()
     await test_late_join_kick_host()

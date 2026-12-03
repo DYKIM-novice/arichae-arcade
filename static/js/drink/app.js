@@ -15,6 +15,8 @@
     cdRound: -1, openAt: 0, open: false, cdTimer: 0,
     pending: -1, pendT: 0,
     revealKey: null, ended: false, endInfo: null,
+    // v3 공개 연출: 도착 시각(performance.now 기준) · 결과를 아직 못 받아 기다리는 중 · 뒤집기 시작 · 결과 표 열 때
+    arriveAt: 0, arriveSkipped: false, pendingEnd: 0, flipStarted: false, sheetDue: false, fxTimers: [],
     practice: false, penSel: 0,
     lastPicks: 0, qrFor: '',
     confirmCol: -1, rejoining: false,
@@ -147,6 +149,14 @@
       $('#offline').textContent = navigator.onLine === false ? '인터넷 연결이 끊겼어요 · 연결되면 저절로 다시 들어가요' : '서버와 연결이 끊겼어요 · 다시 연결하는 중…';
     }, st === 'offline' ? 0 : 2500);
   });
+
+  // ---------------------------------------------------------------- 공개 연출 상태 정리
+  function resetReveal() {
+    S.fxTimers.forEach(clearTimeout);
+    S.fxTimers = [];
+    S.ended = false; S.arriveAt = 0; S.arriveSkipped = false; S.pendingEnd = 0; S.flipStarted = false; S.sheetDue = false;
+  }
+  function later(fn, ms) { S.fxTimers.push(setTimeout(fn, Math.max(0, ms))); }
 
   // ---------------------------------------------------------------- 연출(번쩍임·파티클)
   const fxCv = $('#fx'), fx = fxCv.getContext('2d');
@@ -571,7 +581,8 @@
         const t = takenBy(i);
         b.className = 'pk tap ' + (t ? 'taken' : 'free') + (S.open ? ' open' : '') + (S.pending === i ? ' pending' : '');
         b.style.background = t ? COLORS[t.c % 12] : '';
-        b.querySelector('.who').textContent = t ? `${t.n} · ${t.po}번째` : S.pending === i ? '보내는 중' : '';
+        // 12명(6열)은 칸이 좁아 이름만(몇 번째는 사다리 시작 칸에 보임) · 글자 14px 유지
+        b.querySelector('.who').textContent = t ? (n > 8 ? t.n : `${t.n} · ${t.po}번째`) : S.pending === i ? (n > 8 ? '…' : '보내는 중') : '';
         b.disabled = !!t || !m || !S.open;
         b.setAttribute('aria-label', t ? `${i + 1}번 칸 · ${who(t.n)}이 ${t.po}번째로 골랐어요` : `${i + 1}번 칸 고르기`);
       });
@@ -607,7 +618,7 @@
     const m = me();
     if (st.phase === 'pick') {
       if (S.revealKey !== null) {   // 다시하기: 공개 상태 정리
-        S.revealKey = null; S.ended = false;
+        S.revealKey = null; resetReveal();
         ladder.stopReveal(); ladder.hideBottom(); ladder.setPage(0, false);
         $('#sheet').hidden = true; $('#btn-show-result').hidden = true;
       }
@@ -640,15 +651,17 @@
       else if (S.rv) { st.rv = Object.assign({}, st.rv, S.rv.res ? { bottom: S.rv.bottom, win: S.rv.win, res: S.rv.res } : {}); S.rv = st.rv; }
       if (S.revealKey !== key) {
         S.revealKey = key;
-        S.ended = false;
+        resetReveal();
         $('#sheet').hidden = true; $('#btn-show-result').hidden = true;
         ladder.hideBottom();
         SND.setScene('reveal');   // 배경음은 1초 안팎으로 줄이고 두구두구로
+        // 공개 시작: 두구두구(3초) → 구슬이 내려가는 동안 낮은 북소리 깔림(bed) → 넘김 whoosh → 도착 stop(bed 페이드아웃)
         if (elMs < 0) { SFX.drum(); SFX.roll(); SND.vibrate(30); }
+        if (elMs < 2000) later(() => { if (S.revealKey === key && !S.ended) SFX.bed(); }, -elMs);
         ladder.startReveal(st.rv, elMs);
         const g = $('#g-status');
-        g.textContent = '';
-        if (!S.ended) {
+        if (!S.ended) {   // (도착 뒤 합류면 revealEnd 가 이미 결과 안내를 씀)
+          g.textContent = '';
           g.append(el('b', '', '모두 골랐어요!'), ' 두구두구… 길을 따라 내려가요');
           if (elMs < 0) setTimeout(() => { if (S.revealKey === key && !S.ended) { g.textContent = ''; g.append('두구두구… 내 구슬을 따라가 보세요'); } }, -elMs);
         }
@@ -657,48 +670,104 @@
         if (!S.ended) ladder.startReveal(S.rv || st.rv, elMs);
         if (S.ended) renderSheet();
       }
-      if (S.ended && st.rv && st.rv.res && $('#sheet').hidden && $('#btn-show-result').hidden) openSheet();
+      // 도착했는데 결과를 늦게 받음 → 이제 뒤집기 시작(지난 만큼 앞서서)
+      if (S.ended && S.pendingEnd && st.rv && st.rv.res) beginFlip(st.rv);
+      // 시트는 한 칸씩 뒤집기가 끝난 뒤에만(sheetDue) — 그 전에는 절대 열지 않음
+      if (S.sheetDue && st.rv && st.rv.res && $('#sheet').hidden && $('#btn-show-result').hidden) openSheet();
     }
     renderPageNav(ladder.page());
   }
 
+  // 구슬 도착(또는 도착 뒤 합류). 결과(res)는 서버가 도착 3초 전에 보내 줌 → 보통 바로 뒤집기 시작.
+  // 결과가 아직 없으면 도착 시각만 기억(pendingEnd)했다가 결과가 오면 지난 만큼 앞서서 시작.
+  const SHEET_AFTER_LAST = 700;   // 마지막 칸이 뒤집힌 뒤 결과 표까지
+  function curRv() { const st = S.room; return (st && st.rv && st.rv.res) ? st.rv : (S.rv || (st && st.rv)); }
+  function arriveMs(rv) { return (rv && rv.arrive) || (rv ? 2 * rv.page + rv.turn : 0); }
   function revealEnd(skipped) {
-    const st = S.room;
-    const rv = (st && st.rv && st.rv.res) ? st.rv : S.rv;
-    if (!rv || !rv.res) { S.ended = true; return; }   // 결과는 도착 직전에만 옴 · 빈 표는 열지 않음
+    if (S.ended) return;
     S.ended = true;
-    S.rv = rv;
-    if (st) st.rv = Object.assign({}, st.rv || {}, rv);
-    ladder.showBottom(rv.bottom, rv.win, skipped);
-    setTimeout(() => { if (S.ended && S.room && S.room.phase === 'reveal') SND.setScene('result'); }, skipped ? 0 : 2200);
+    const rv = curRv();
+    const late = skipped && rv ? Math.max(0, revealElapsed(rv) - arriveMs(rv)) : 0;
+    S.arriveAt = performance.now() - late;
+    S.arriveSkipped = !!skipped;
+    if (late < 1000) SFX.stop();   // 도착 '탁' + 북소리 깔림 페이드아웃
     renderPageNav(1);
+    if (!rv || !rv.res) {
+      S.pendingEnd = S.arriveAt;
+      const g = $('#g-status');
+      g.textContent = '';
+      g.append(el('b', '', '도착!'), ' 결과 칸을 여는 중…');
+      return;
+    }
+    beginFlip(rv);
+  }
+  function setResultStatus(rv, onlyMine) {
     const mineRes = rv.res.find((r) => r.id === S.pid);
     const g = $('#g-status');
     g.textContent = '';
+    if (onlyMine && mineRes) {   // 뒤집는 중: 내 결과만(아직 안 뒤집힌 칸의 당첨자는 미리 안 알려 줌)
+      g.append(mineRes.w ? el('b', '', `당첨! ${mineRes.l}`) : `${mineRes.l} · 살았다!`, ' · 나머지 칸을 여는 중…');
+      return;
+    }
     const winners = rv.res.filter((r) => r.w).map((r) => (playerById(r.id) || { n: '?' }).n);
     if (mineRes) g.append(mineRes.w ? el('b', '', `당첨! ${mineRes.l}`) : `${mineRes.l} · 살았다!`, ` · 당첨 ${winners.join(', ')}`);
     else g.append('결과 · 당첨 ', el('b', '', winners.join(', ')));
-    if (!skipped) {
-      SFX.stop();
-      const cols = rv.win.map((w, i) => (w ? i : -1)).filter((i) => i >= 0);
-      setTimeout(() => {
-        if (mineRes && mineRes.w) {
-          flash(true);
+  }
+  function beginFlip(rv) {
+    if (S.flipStarted) return;
+    S.pendingEnd = 0;
+    S.flipStarted = true;
+    S.flipStartedAt = performance.now();
+    S.rv = rv;
+    const st = S.room;
+    if (st) st.rv = Object.assign({}, st.rv || {}, rv);
+    const key = S.revealKey;
+    const off = performance.now() - S.arriveAt;              // 도착 뒤 이미 지난 ms
+    const tot = rv.flip || ladder.flipTotal(rv.win);
+    const n = rv.win.length;
+    const lastAt = ladder.slotFlipAt(rv.win, n - 1);
+    const sheetAt = Math.max(tot + 100, lastAt + SHEET_AFTER_LAST);
+    const instant = off >= tot;
+    const fxOn = !(S.arriveSkipped && off > 1000) && !instant;  // 한참 지나 합류하면 번쩍임·소리·진동 없이
+    const mineRes = rv.res.find((r) => r.id === S.pid);
+    ladder.showBottom(rv.bottom, rv.win, instant, off);
+    if (instant) setResultStatus(rv);
+    else { const g = $('#g-status'); g.textContent = ''; g.append(el('b', '', '두구두구…'), ' 결과 칸을 한 칸씩 열어요'); }
+    let firstWin = true;
+    for (let i = 0; i < n; i++) {
+      const at = ladder.slotFlipAt(rv.win, i) - off;
+      if (at < -40) { if (rv.win[i]) firstWin = false; continue; }   // 이미 지난 칸은 효과 없이
+      const isFirstWin = rv.win[i] && firstWin;
+      if (rv.win[i]) firstWin = false;
+      later(() => {
+        if (S.revealKey !== key || !fxOn) return;
+        SFX.flip();
+        const mine = mineRes && mineRes.e === i;
+        if (rv.win[i]) {
+          // 당첨 칸: 그 칸 번쩍임(캔버스) · 파티클 · 짧은 경고음 — 칸마다 720ms 멈춤
+          const p = ladder.cellCenter(1, i);
+          burst(p.x, p.y, mine ? ['#ff8a3d', '#ffd43b', '#fff', '#ff6b6b'] : ['#ff8a3d', '#ffd43b', '#fff'], mine ? 90 : 36, mine ? 1.4 : 0.9);
           SFX.alarm();
-          SND.vibrate([200, 80, 200, 80, 400]);
-        } else {
-          flash(false);
-          if (mineRes) SFX.fanfare(); else SFX.alarm();
-          SND.vibrate(mineRes ? 60 : [80, 60, 80]);
         }
-        cols.forEach((c) => {
-          const p = ladder.cellCenter(1, c);
-          const big = mineRes && mineRes.e === c;
-          burst(p.x, p.y, big ? ['#ff8a3d', '#ffd43b', '#fff', '#ff6b6b'] : ['#ff8a3d', '#ffd43b', '#fff'], big ? 90 : 36, big ? 1.4 : 0.9);
-        });
-      }, 120);
+        if (mine) {
+          setResultStatus(rv, true);
+          if (mineRes.w) { flash(true); SND.vibrate([200, 80, 200, 80, 400]); }
+          else { flash(false); SND.vibrate(60); SFX.fanfare(); }
+        } else if (!mineRes && isFirstWin) {
+          flash(true); SND.vibrate([80, 60, 80]);   // 구경꾼: 첫 당첨 칸에서
+        }
+      }, at);
     }
-    setTimeout(() => { if (S.ended && S.room && S.room.phase === 'reveal') openSheet(); }, skipped ? 0 : 1600);
+    later(() => {
+      if (S.revealKey !== key) return;
+      S.sheetDue = true;
+      setResultStatus(rv);
+      if (S.room && S.room.phase === 'reveal') {
+        SND.setScene('result');
+        if (fxOn) SFX.cheer();
+        if ($('#sheet').hidden && $('#btn-show-result').hidden) openSheet();
+      }
+    }, sheetAt - off);
   }
 
   function renderSheet() {
@@ -727,12 +796,17 @@
       body.appendChild(tr);
     });
     const host = isHost();
-    const canNext = !!(st.rv && st.rv.res && S.ended);
+    // 다시하기·섞기·대기실은 서버 연출 끝(rv.dur) 뒤에만 — 그 전이면 남은 시간 뒤 다시 그림
+    const left = st.rv && st.rv.dur ? st.rv.dur - revealElapsed(st.rv) : 0;
+    const canNext = !!(st.rv && st.rv.res && S.sheetDue && left <= 0);
+    clearTimeout(S.nextT);
+    if (S.sheetDue && left > 0) S.nextT = setTimeout(() => { if (!$('#sheet').hidden) renderSheet(); }, left + 30);
     $('#sheet-host').hidden = !host;
     $('#sheet-wait').hidden = host;
     if (host) {
       $('#btn-again').disabled = !canNext;
       $('#btn-shuffle').disabled = !canNext;
+      $('#btn-lobby').disabled = !canNext;
     }
     const h = playerById(st.host);
     $('#sheet-wait').textContent = `${who(h ? h.n : '방장')}이 다음 판을 고르고 있어요…`;
@@ -749,7 +823,7 @@
   let hostBusy = 0;
   function hostAct(t) {
     if (!isHost() || Date.now() - hostBusy < 800) return;
-    if ((t === 'dkagain' || t === 'dkshuffle') && !S.ended) return;
+    if (!S.sheetDue || !S.room || S.room.phase !== 'reveal') return;   // 결과가 나온 뒤에만(대기실로 포함)
     hostBusy = Date.now();
     SFX.go();
     NET.send({ t, g: GAME });
@@ -783,7 +857,7 @@
     if (st.notice) toast(st.notice);
     if (st.phase === 'lobby') {
       if (S.revealKey !== null || S.cdRound !== -1) {
-        S.revealKey = null; S.ended = false; S.cdRound = -1;
+        S.revealKey = null; resetReveal(); S.cdRound = -1;
         ladder.stopReveal(); ladder.hideBottom();
         clearInterval(S.cdTimer); $('#countdown').hidden = true;
       }
@@ -795,7 +869,7 @@
     }
   });
   function toHome(msg) {
-    S.pid = null; S.room = null; S.revealKey = null; S.cdRound = -1;
+    S.pid = null; S.room = null; S.revealKey = null; S.cdRound = -1; resetReveal();
     ladder.stopReveal();
     clearInterval(S.cdTimer); $('#countdown').hidden = true;
     $('#tb-title').textContent = '술게임관';
@@ -821,6 +895,17 @@
       toHome('');
     }
   });
+
+  // 점검용(qa/reveal_latency.js · tools/drink_browser_check.js): 읽기만
+  window.DrinkDebug = {
+    shown: () => ladder.shownCount(),
+    state: () => {
+      const rv = S.room && S.room.rv;
+      return { ended: S.ended, pendingEnd: !!S.pendingEnd, flipStarted: S.flipStarted, flipStartedAt: S.flipStartedAt || 0, sheetDue: S.sheetDue, arriveAt: S.arriveAt,
+        phase: S.room && S.room.phase, round: S.room && S.room.round, hasRes: !!(rv && rv.res), flip: rv ? rv.flip : 0, arrive: rv ? rv.arrive : 0,
+        mine: rv && rv.res ? (rv.res.find((r) => r.id === S.pid) || null) : null, win: rv && rv.win ? rv.win : null };
+    },
+  };
 
   // 시작
   const had = NET.load(urlRoom);

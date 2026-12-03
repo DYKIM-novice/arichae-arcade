@@ -16,8 +16,7 @@
 <!-- 아리채 오락실 · 술게임관 (서버 권위: drink.py, 메시지 접두사 dk, 게임 id 'ladder')
      - js/drink/qrcode.js  QR 만들기(qrcode-generator, MIT · 외부 네트워크 없음)
      - js/drink/net.js     웹소켓·자동 재연결·재접속(dkrejoin)
-     - js/drink/synth.js   배경음 루프·효과음 설계도 합성(파일 없음 · 공개 영상 도구와 같은 코드)
-     - js/drink/sfx.js     Web Audio 효과음·배경음(따로 끄기)·진동
+     - js/drink/sfx.js     음원 파일(static/audio/drink, CC0 · LICENSES/audio_sources.md) 효과음·배경음(따로 끄기)·진동
      - js/drink/ladder.js  사다리 그리기·연습선·페이지 넘김·공개 애니메이션
      - js/drink/app.js     화면 흐름(입장 → 대기실 → 고르기 → 공개 → 결과) -->
 <link rel="stylesheet" href="css/drink.css">
@@ -200,7 +199,6 @@
 </div>
 <script src="js/drink/qrcode.js"></script>
 <script src="js/drink/net.js"></script>
-<script src="js/drink/synth.js"></script>
 <script src="js/drink/sfx.js"></script>
 <script src="js/drink/ladder.js"></script>
 <script src="js/drink/app.js"></script>

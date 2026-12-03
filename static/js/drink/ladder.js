@@ -4,11 +4,14 @@
    - v2: 가로줄은 서버가 정한 불규칙 높이 lad[p] = [{i, y}] (y 0=페이지 위, 1=아래) 그대로 그림 — 격자 없음
    - 공개: 모든 구슬이 같은 시간에 페이지를 내려감(천천히 → 점점 빨라짐 → 마지막에 뚝) · 길이에 맞춰 각자 속도
      1페이지 끝 → '2페이지로!' 넘김 → 2페이지. 경과 시간(el)만큼 건너뛰어 합류 가능.
+   - v3: 도착 뒤 바닥 칸을 한 칸씩 뒤집음(칸 300ms · 당첨 720ms 멈춤 · +80, 서버 flip_total_ms 와 같은 공식)
+     showBottom(…, offsetMs) 로 늦게 받은 만큼 앞서 시작 · shownCount() 는 점검용
    - 화면 흔들림(translate)은 쓰지 않아요 */
 (function () {
   'use strict';
   const COLORS = ['#ff6b6b', '#ffa94d', '#ffe066', '#8ce99a', '#20c997', '#4dabf7', '#91a7ff', '#da77f2', '#f783ac', '#e9ecef', '#d8a878', '#66d9e8'];
   const FONT = '"Jua", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+  const FLIP_SLOT = 300, FLIP_WIN = 720, FLIP_PAD = 80;
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (x) => x * x * (3 - 2 * x);
@@ -142,14 +145,21 @@
     }
 
 
-    function slotFlip(i) {
+    // 바닥 칸 한 칸씩 뒤집기(v3): 칸마다 300ms, 당첨 칸은 720ms 멈춤, +80 — 서버 drink.py flip_total_ms 와 같은 공식
+    function slotFlipW(wv, i) {
       let t = 0;
-      for (let k = 0; k < i; k++) t += (win && win[k] ? 720 : 300);
+      for (let k = 0; k < i; k++) t += (wv && wv[k] ? FLIP_WIN : FLIP_SLOT);
       return t;
     }
-    function flipTotal() {
-      if (!D) return 0;
-      return slotFlip(D.n) + 80;
+    function flipTotalW(wv, n) { return slotFlipW(wv, n) + FLIP_PAD; }
+    function slotFlip(i) { return slotFlipW(win, i); }
+    function flipTotal() { return D ? flipTotalW(win, D.n) : 0; }
+    function shownCount() {
+      if (!showBottom || !bottom || !D) return 0;
+      const t = performance.now();
+      let c = 0;
+      for (let i = 0; i < D.n; i++) if (t >= flipAt + slotFlip(i)) c++;
+      return c;
     }
 
     function drawPage(p, ox) {
@@ -244,8 +254,9 @@
         if (pl) {
           // 닉네임은 2줄까지 접어 씀(12열에서도 8자 한글이 보이게) · 그래도 안 되면 3줄
           const nameTop = y + (big ? 16 : 22), nameBot = y + h - (big ? 10 : 14);
-          let t = fitText(pl.n, w - 2, 2, big ? 11 : 15, 8);
-          if (t.lines[t.lines.length - 1].endsWith('…')) t = fitText(pl.n, w - 2, 3, 9, 8);
+          // 12명: 10px 이상 2줄을 먼저 · 안 되면 9px 3줄(하한 9px) · 그래도 길면 말줄임(탭하면 크게 보임)
+          let t = fitText(pl.n, w - 2, 2, big ? 12 : 15, big ? 10 : 9);
+          if (t.lines[t.lines.length - 1].endsWith('…')) t = fitText(pl.n, w - 2, 3, 9, 9);
           g.font = `${t.fs}px ${FONT}`;
           const lh = t.fs + 1;
           const cy = (nameTop + nameBot) / 2;
@@ -269,6 +280,14 @@
         const w = Math.min(cw, sw) - pad * 2, x = mid - w / 2, h = G.foot - 6, y = H - h - 4;
         const shown = showBottom && bottom && now >= flipAt + slotFlip(i);
         const isWin = shown && win && win[i];
+        // 뒤집히는 순간: 세로로 납작했다가 펴짐(카드 뒤집기) · 당첨 칸은 하얗게 번쩍했다가 주황 (화면 흔들림 없음)
+        const age = shown ? now - (flipAt + slotFlip(i)) : 1e9;
+        g.save();
+        if (age < 180) {
+          const k = 0.15 + 0.85 * (age / 180);
+          g.translate(0, (y + h / 2) * (1 - k));
+          g.scale(1, k);
+        }
         rr(x, y, w, h, 8);
         g.fillStyle = shown ? (isWin ? '#ff8a3d' : '#2e3a33') : '#2a2436';
         g.fill();
@@ -282,11 +301,19 @@
           g.fillText('?', x + w / 2, y + h / 2 + 1);
         } else {
           g.fillStyle = isWin ? '#2a1400' : '#cfe8d6';
-          const t = fitText(bottom[i], w - 4, 3, D.n > 9 ? 12 : 16, 8);
+          const t = fitText(bottom[i], w - 4, 3, D.n > 9 ? 12 : 16, 9);
           g.font = `${t.fs}px ${FONT}`;
           const lh = t.fs + 1;
           t.lines.forEach((ln, j) => g.fillText(ln, x + w / 2, y + h / 2 + (j - (t.lines.length - 1) / 2) * lh));
+          if (isWin && age < FLIP_WIN) {
+            g.globalAlpha = 0.85 * (1 - age / FLIP_WIN);
+            rr(x - 3, y - 3, w + 6, h + 6, 10);
+            g.fillStyle = '#fff';
+            g.fill();
+            g.globalAlpha = 1;
+          }
         }
+        g.restore();
       }
     }
     function drawTrail(path, p, s0, s1, color, alpha, width) {
@@ -497,7 +524,11 @@
       setPractice(v) { practice = !!v; },
       clearPractice() { strokes[0].length = 0; strokes[1].length = 0; redraw(); },
       hideBottom() { showBottom = false; bottom = null; win = null; redraw(); },
-      showBottom(b, w, instant) { bottom = b; win = w; showBottom = true; flipAt = instant ? -1e9 : performance.now(); redraw(); },
+      // offsetMs: 도착 뒤 이미 지난 시간(결과를 늦게 받았거나 늦게 합류) → 그만큼 앞서 뒤집힌 상태로 시작
+      showBottom(b, w, instant, offsetMs) { bottom = b; win = w; showBottom = true; flipAt = instant ? -1e9 : performance.now() - Math.max(0, offsetMs || 0); redraw(); },
+      shownCount,
+      slotFlipAt: (w, i) => slotFlipW(w, i),
+      flipTotal: (w) => flipTotalW(w, w ? w.length : (D ? D.n : 0)),
       startReveal(data, elMs) {
         rv = { data, start: performance.now() - elMs, ended: false, lastSeg: -1, tickPage: -1, turnShown: elMs > data.page };
         if (elMs >= 2 * data.page + data.turn) {

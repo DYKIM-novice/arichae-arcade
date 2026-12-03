@@ -3,7 +3,9 @@
 서버 권위: 방·자리·사다리·결과는 모두 여기서 정해요. 클라이언트는 보여 주기만 해요.
 - 방 코드 4자리(허브 방·포트리스관 방과 겹치지 않음, server.py 가 bind 로 기존 코드 목록을 넘겨줌)
 - 사다리 가로줄(lad = 페이지마다 [{i, y}], v2 불규칙 높이)은 선택 단계부터 보내도 되지만, 아래 칸 라벨 배치(bottom)와 결과(res)는
-  모두 고른 뒤 '공개(reveal)' 때만 보내요. 상태 메시지 어디에도 미리 들어가지 않아요(tools/drink_test.py 가 검사).
+  모두 고른 뒤 공개 중 '구슬 도착 3초 전'(v3 REVEAL_RES_LEAD_MS)에만 보내요. 그 전 상태 메시지 어디에도 들어가지 않아요(tools/drink_test.py 가 검사).
+- v3 공개 시간표(reveal_at 기준): 1페이지 4.6초 → 넘김 1.1초 → 2페이지 4.6초 = 도착(arrive) → 바닥 칸 한 칸씩 뒤집기(flip_total_ms)
+  → 결과 표 여유 1.2초 = reveal_dur. rv 에 arrive·flip 을 실어 클라가 같은 값을 써요.
 - 재접속: 자리마다 토큰(dkrejoin) · 끊긴 자리는 대기실에서 SEAT_KEEP_MS 뒤 정리, 판 중에는 유지
 - 방장이 끊기면 HOST_HANDOVER_MS 뒤 연결된 다음 사람에게 넘김
 - 시간은 서버 시계 기준 '경과 ms(el)'로 보내 기기 시계가 달라도 같은 장면(재접속하면 건너뛰어 합류)
@@ -30,12 +32,15 @@ MIN_PER_GAP = 4            # 페이지마다 열 사이 가로줄 최소 개수
 MIN_DY = 0.036             # 같은/붙은 열 사이 가로줄의 최소 세로 간격(페이지 높이 비율)
 Y_MARGIN = 0.03            # 페이지 위·아래 끝은 비움(경계 이음이 헷갈리지 않게)
 Y_ROUND = 0.0001           # 소수 4자리 반올림 여유
-SPREAD_CANDS = 3           # 편중 방지 후보 수
 COUNTDOWN_MS = 3000        # 선택 열리기 전 3·2·1
 REVEAL_LEAD_MS = 1500      # 공개 전 '모두 골랐어요!' 여유
 REVEAL_PAGE_MS = 4600      # 한 페이지 내려가는 시간
 REVEAL_TURN_MS = 1100      # '2페이지로!' 넘김
-REVEAL_TAIL_MS = 900       # 도착 뒤 결과 표까지
+REVEAL_RES_LEAD_MS = 3000  # v3: 라벨 배치·결과는 구슬 도착 3초 전에 보냄(늦은 폰도 도착 순간 바로 뒤집기 시작)
+FLIP_SLOT_MS = 300         # v3: 바닥 칸 하나 뒤집는 시간(클라 ladder.js slotFlip 과 같은 공식)
+FLIP_WIN_MS = 720          #     당첨 칸은 멈춰서 번쩍(경고음)
+FLIP_PAD_MS = 80
+REVEAL_SHEET_MS = 1200     # v3: 마지막 칸이 뒤집힌 뒤 결과 표·다시하기까지 여유(표는 약 0.5초 뒤 열림)
 SEAT_KEEP_MS = 120_000     # 대기실에서 끊긴 자리 유지(60초 이상)
 ROOM_EMPTY_MS = 600_000    # 아무도 연결 안 된 방 정리
 HOST_HANDOVER_MS = 15_000
@@ -60,6 +65,20 @@ def who(name: object) -> str:
     """'님'이 이미 붙은 닉네임에 '님'을 한 번만 붙임."""
     n = " ".join(str(name or "").split()) or "방장"
     return n if n.endswith("님") else n + "님"
+
+
+def flip_total_ms(win) -> int:
+    """바닥 칸을 한 칸씩 뒤집는 총 시간: 칸마다 300ms, 당첨 칸은 720ms, +80 (클라 ladder.js flipTotal 과 같음).
+    win 은 칸별 당첨 목록 또는 (n, w) 튜플."""
+    if isinstance(win, tuple):
+        n, w = win
+        return n * FLIP_SLOT_MS + w * (FLIP_WIN_MS - FLIP_SLOT_MS) + FLIP_PAD_MS
+    return sum(FLIP_WIN_MS if x else FLIP_SLOT_MS for x in win) + FLIP_PAD_MS
+
+
+def arrive_ms() -> int:
+    """공개 시작(reveal_at)부터 구슬이 바닥에 닿기까지: 1페이지 + 넘김 + 2페이지."""
+    return PAGES * REVEAL_PAGE_MS + REVEAL_TURN_MS
 
 
 def col_count(n: int) -> int:
@@ -341,28 +360,53 @@ def min_win_gap(win: List[bool]) -> int:
     return min((b - a for a, b in zip(pos, pos[1:])), default=len(win))
 
 
+def cyclic_arc(win: List[bool]) -> bool:
+    """당첨 칸이 '원형으로 이어 봤을 때' 한 덩어리인가(0 과 n-1 도 이웃으로 봄)."""
+    n, pos = len(win), [k for k, w in enumerate(win) if w]
+    if len(pos) < 2:
+        return False
+    if len(pos) >= n - 1:
+        return True
+    # 원형 덩어리 = 당첨→꽝으로 바뀌는 곳이 정확히 한 번
+    return sum(1 for k in range(n) if win[k] and not win[(k + 1) % n]) == 1
+
+
+def cyclic_adjacent(win: List[bool]) -> bool:
+    n = len(win)
+    return any(win[k] and win[(k + 1) % n] for k in range(n))
+
+
+def spread_ok(win: List[bool]) -> bool:
+    """편중 방지 조건(v3). 조건이 모두 '돌려도 같은' 성질이라, 통과한 배치 중 무작위로 뽑으면 모든 칸의 당첨 확률이 똑같아요(w/n).
+    - 당첨 2개 이상: 원형으로 봐도 한 덩어리가 아님(→ 일렬 한 덩어리도 당연히 아님)
+    - 당첨이 칸의 1/3 이하이고 6칸 이상: 원형으로 이웃한 당첨도 없음(더 흩어지게)"""
+    pos = sum(1 for w in win if w)
+    if pos < 2:
+        return True
+    if cyclic_arc(win):
+        return False
+    if len(win) >= 6 and pos * 3 <= len(win) and cyclic_adjacent(win):
+        return False
+    return True
+
+
 def spread_labels(labels: List[tuple], rng=None) -> List[tuple]:
-    """편중 방지 섞기(서버에서만): 한 덩어리가 아닌 배치를 몇 개 뽑아 당첨 칸 최소 간격이 가장 큰 것.
-    후보를 적게(3개) 둬서 늘 양 끝에 놓이는 식의 '예측 가능한' 배치는 안 됨."""
+    """편중 방지 섞기(서버에서만, v3): 조건(spread_ok)을 통과할 때까지 다시 섞기(거절 표본).
+    v2 는 '최소 간격이 가장 큰 후보'를 골라 양 끝 칸(0, n-1)이 과대 선택됐어요.
+    당첨이 n-1 개(꽝 1개)면 원형 조건을 만족할 수 없어 '일렬 한 덩어리 금지'만 → 양 끝은 늘 당첨(피할 수 없음)."""
     rng = rng or _rng
-    best, best_gap = None, -1
-    cands = 0
-    for _ in range(60):
-        cur = list(labels)
+    cur = list(labels)
+    w = sum(1 for x in cur if x[1])
+    if 2 <= w <= len(cur) - 2:
+        for _ in range(2000):
+            rng.shuffle(cur)
+            if spread_ok([x[1] for x in cur]):
+                return cur
+    for _ in range(2000):
         rng.shuffle(cur)
-        win = [x[1] for x in cur]
-        if win_block(win):
-            continue
-        g = min_win_gap(win)
-        if g > best_gap or (g == best_gap and rng.random() < 0.5):
-            best, best_gap = cur, g
-        cands += 1
-        if cands >= SPREAD_CANDS:
-            break
-    if best is None:   # 당첨 1개 등 덩어리 개념이 없을 때
-        best = list(labels)
-        rng.shuffle(best)
-    return best
+        if not win_block([x[1] for x in cur]):
+            return cur
+    return cur
 
 
 # ---------------------------------------------------------------- 상태
@@ -491,17 +535,27 @@ class DRoom:
         self._pushed_res = False
         _arm_result_push(self)
 
+    def flip_ms(self) -> int:
+        """한 칸씩 뒤집는 시간(당첨 개수만 쓰므로 공개 전에 보내도 배치는 안 샘)."""
+        if self._win is not None:
+            return flip_total_ms(self._win)
+        return flip_total_ms((self.n, self.w))
+
     def reveal_dur(self) -> int:
-        return REVEAL_PAGE_MS * PAGES + REVEAL_TURN_MS + REVEAL_TAIL_MS
+        """공개 전체: 구슬 도착 + 한 칸씩 뒤집기 + 결과 표 여유. 이 뒤에만 다시하기·섞기·대기실."""
+        return arrive_ms() + self.flip_ms() + REVEAL_SHEET_MS
 
     def reveal_ended(self, t: Optional[float] = None) -> bool:
         t = now() if t is None else t
         return self.phase == "reveal" and t >= self.reveal_at + self.reveal_dur() - 20
 
+    def results_at(self) -> float:
+        """결과를 보내는 시각: 구슬 도착 REVEAL_RES_LEAD_MS(3초) 전."""
+        return self.reveal_at + arrive_ms() - REVEAL_RES_LEAD_MS
+
     def results_due(self, t: Optional[float] = None) -> bool:
-        """구슬이 도착하기 직전(꼬리 연출 시작)에 라벨·결과를 보냄."""
         t = now() if t is None else t
-        return self.phase == "reveal" and self.reveal is not None and t >= self.reveal_at + self.reveal_dur() - REVEAL_TAIL_MS - 20
+        return self.phase == "reveal" and self.reveal is not None and t >= self.results_at() - 20
 
     def state_msg(self) -> dict:
         t = now()
@@ -519,7 +573,8 @@ class DRoom:
             d["openIn"] = int(self.open_at - t)
         if self.phase == "reveal" and self.reveal is not None:
             rv = {"el": int(t - self.reveal_at), "at": int(self.reveal_at_wall),
-                  "dur": self.reveal_dur(), "page": REVEAL_PAGE_MS, "turn": REVEAL_TURN_MS}
+                  "dur": self.reveal_dur(), "page": REVEAL_PAGE_MS, "turn": REVEAL_TURN_MS,
+                  "arrive": arrive_ms(), "flip": self.flip_ms()}
             if self.results_due(t):
                 rv.update(self.reveal)
             d["rv"] = rv
@@ -534,12 +589,14 @@ class DRoom:
 
 
 def _arm_result_push(room: "DRoom") -> None:
-    """구슬 도착 직전에 결과 메시지를 한 번 밀어 줌(테스트는 시계만 앞서면 state_msg 로 확인)."""
-    when = room.reveal_at + room.reveal_dur() - REVEAL_TAIL_MS
+    """구슬 도착 3초 전에 결과 메시지를 한 번 밀어 줌(테스트는 시계만 앞서면 state_msg 로 확인).
+    섞기로 공개가 다시 시작되면 옛 타이머는 round 가 달라 아무것도 안 함."""
+    when = room.results_at()
     delay = (when - now()) / 1000.0
+    rnd = room.round
     async def later():
         await asyncio.sleep(max(0.0, delay) + 0.02)
-        if room.phase == "reveal" and room.reveal and not getattr(room, "_pushed_res", False) and room.results_due():
+        if room.round == rnd and room.phase == "reveal" and room.reveal and not getattr(room, "_pushed_res", False) and room.results_due():
             room._pushed_res = True
             room.push()
     try:
@@ -800,9 +857,9 @@ def handle_sync(ws, msg: dict) -> None:
     elif t in ("dkagain", "dkshuffle", "dklobby"):
         if not is_host:
             return err(ws, "not_host", "방장만 할 수 있어요")
-        if t != "dklobby" and room.phase != "reveal":
+        if room.phase != "reveal":   # v3: 대기실로도 결과가 나온 뒤에만(고르는 중·공개 중에는 거절)
             return err(ws, "bad_phase", "결과가 나온 뒤에 할 수 있어요")
-        if t != "dklobby" and not room.reveal_ended():
+        if not room.reveal_ended():
             return err(ws, "not_ended", "연출이 끝난 뒤에 할 수 있어요")
         if t == "dkagain":
             room.start_pick()
