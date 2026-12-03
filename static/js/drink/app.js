@@ -27,6 +27,18 @@
     if (text != null) e.textContent = text;
     return e;
   }
+  function who(name) {
+    const n = String(name || '방장').trim() || '방장';
+    return /님$/.test(n) ? n : n + '님';
+  }
+  function revealElapsed(rv) {
+    if (!rv) return 0;
+    let el = Number(rv.el) || 0;
+    if (typeof rv.at === 'number' && NET.clockReady && NET.clockReady()) {
+      el = Date.now() + (NET.clockOff ? NET.clockOff() : 0) - rv.at;
+    }
+    return el + Math.min(400, NET.rtt() / 2);
+  }
   let toastT = 0;
   function toast(msg, ms) {
     const t = $('#toast');
@@ -335,7 +347,7 @@
     } else {
       bs.hidden = true; bn.hidden = true;
       const h = playerById(st.host);
-      $('#lb-help').textContent = `${h ? h.n : '방장'}님이 시작하길 기다려요 (${cnt}/${n}명)`;
+      $('#lb-help').textContent = `${who(h ? h.n : '방장')}이 시작하길 기다려요 (${cnt}/${n}명)`;
     }
   }
   function renderPens(s, presets) {
@@ -451,7 +463,7 @@
     if (!S.open) { toast('3·2·1 뒤에 열려요'); return; }
     if (S.pending >= 0) return;
     const t = takenBy(col);
-    if (t) { SFX.bad(); toast(`${col + 1}번 칸은 ${t.n}님이 골랐어요`); return; }
+    if (t) { SFX.bad(); toast(`${col + 1}번 칸은 ${who(t.n)}이 골랐어요`); return; }
     SFX.tap();
     S.confirmCol = col;
     const ok = await confirmBox(`${col + 1}번 칸으로 정할까요?`, '한 번 정하면 바꿀 수 없어요', '정하기');
@@ -561,7 +573,7 @@
         b.style.background = t ? COLORS[t.c % 12] : '';
         b.querySelector('.who').textContent = t ? `${t.n} · ${t.po}번째` : S.pending === i ? '보내는 중' : '';
         b.disabled = !!t || !m || !S.open;
-        b.setAttribute('aria-label', t ? `${i + 1}번 칸 · ${t.n}님이 ${t.po}번째로 골랐어요` : `${i + 1}번 칸 고르기`);
+        b.setAttribute('aria-label', t ? `${i + 1}번 칸 · ${who(t.n)}이 ${t.po}번째로 골랐어요` : `${i + 1}번 칸 고르기`);
       });
     }
     if (mine) {
@@ -591,7 +603,7 @@
 
   function renderGame(st) {
     $('#tb-title').textContent = '사다리 ' + st.code;
-    ladder.setData({ n: st.set.n, pages: st.lad, players: st.players, me: S.pid, round: st.round });
+    ladder.setData({ n: st.set.n, cols: st.cols || st.set.n, slots: st.slots || null, pages: st.lad, players: st.players, me: S.pid, round: st.round });
     const m = me();
     if (st.phase === 'pick') {
       if (S.revealKey !== null) {   // 다시하기: 공개 상태 정리
@@ -622,13 +634,15 @@
       if (S.pending >= 0) clearPending();
       $('#g-panel').hidden = true;
       const key = String(st.round);
+      const elMs = revealElapsed(st.rv);
+      if (st.rv.res) S.rv = st.rv;
+      else if (S.revealKey !== key) S.rv = st.rv;
+      else if (S.rv) { st.rv = Object.assign({}, st.rv, S.rv.res ? { bottom: S.rv.bottom, win: S.rv.win, res: S.rv.res } : {}); S.rv = st.rv; }
       if (S.revealKey !== key) {
         S.revealKey = key;
         S.ended = false;
-        S.rv = st.rv;
         $('#sheet').hidden = true; $('#btn-show-result').hidden = true;
         ladder.hideBottom();
-        const elMs = st.rv.el + Math.min(400, NET.rtt() / 2);
         SND.setScene('reveal');   // 배경음은 1초 안팎으로 줄이고 두구두구로
         if (elMs < 0) { SFX.drum(); SFX.roll(); SND.vibrate(30); }
         ladder.startReveal(st.rv, elMs);
@@ -638,18 +652,23 @@
           g.append(el('b', '', '모두 골랐어요!'), ' 두구두구… 길을 따라 내려가요');
           if (elMs < 0) setTimeout(() => { if (S.revealKey === key && !S.ended) { g.textContent = ''; g.append('두구두구… 내 구슬을 따라가 보세요'); } }, -elMs);
         }
-      } else if (S.ended) {
-        renderSheet();   // 방장이 바뀌었을 수 있음
+      } else {
+        // 재접속·퐁 보정: 같은 공개의 경과 시간을 다시 맞춤
+        if (!S.ended) ladder.startReveal(S.rv || st.rv, elMs);
+        if (S.ended) renderSheet();
       }
+      if (S.ended && st.rv && st.rv.res && $('#sheet').hidden && $('#btn-show-result').hidden) openSheet();
     }
     renderPageNav(ladder.page());
   }
 
   function revealEnd(skipped) {
     const st = S.room;
-    if (!st || !st.rv) return;
-    const rv = st.rv;
+    const rv = (st && st.rv && st.rv.res) ? st.rv : S.rv;
+    if (!rv || !rv.res) { S.ended = true; return; }   // 결과는 도착 직전에만 옴 · 빈 표는 열지 않음
     S.ended = true;
+    S.rv = rv;
+    if (st) st.rv = Object.assign({}, st.rv || {}, rv);
     ladder.showBottom(rv.bottom, rv.win, skipped);
     setTimeout(() => { if (S.ended && S.room && S.room.phase === 'reveal') SND.setScene('result'); }, skipped ? 0 : 2200);
     renderPageNav(1);
@@ -684,8 +703,8 @@
 
   function renderSheet() {
     const st = S.room;
-    if (!st || !st.rv) return;
-    const rv = st.rv;
+    const rv = (st && st.rv && st.rv.res) ? st.rv : S.rv;
+    if (!st || !rv || !rv.res) return;
     const mineRes = rv.res.find((r) => r.id === S.pid);
     const my = $('#my-result');
     my.textContent = '';
@@ -708,10 +727,15 @@
       body.appendChild(tr);
     });
     const host = isHost();
+    const canNext = !!(st.rv && st.rv.res && S.ended);
     $('#sheet-host').hidden = !host;
     $('#sheet-wait').hidden = host;
+    if (host) {
+      $('#btn-again').disabled = !canNext;
+      $('#btn-shuffle').disabled = !canNext;
+    }
     const h = playerById(st.host);
-    $('#sheet-wait').textContent = `${h ? h.n : '방장'}님이 다음 판을 고르고 있어요…`;
+    $('#sheet-wait').textContent = `${who(h ? h.n : '방장')}이 다음 판을 고르고 있어요…`;
   }
   function openSheet() {
     renderSheet();
@@ -725,6 +749,7 @@
   let hostBusy = 0;
   function hostAct(t) {
     if (!isHost() || Date.now() - hostBusy < 800) return;
+    if ((t === 'dkagain' || t === 'dkshuffle') && !S.ended) return;
     hostBusy = Date.now();
     SFX.go();
     NET.send({ t, g: GAME });
@@ -734,6 +759,18 @@
   $('#btn-lobby').addEventListener('click', () => hostAct('dklobby'));
 
   // ---------------------------------------------------------------- 서버 메시지
+  NET.on('pong', () => {
+    const st = S.room;
+    if (st && st.phase === 'reveal' && st.rv && !S.ended && S.revealKey === String(st.round)) {
+      ladder.startReveal(S.rv || st.rv, revealElapsed(st.rv));
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    const st = S.room;
+    if (document.visibilityState === 'visible' && st && st.phase === 'reveal' && st.rv && !S.ended) {
+      ladder.startReveal(S.rv || st.rv, revealElapsed(st.rv));
+    }
+  });
   NET.on('dkjoined', (m) => {
     S.pid = m.pid;
     S.rejoining = false;

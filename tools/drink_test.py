@@ -112,12 +112,13 @@ def test_ladder_invariants():
             pages = DK.make_ladder(n, rng)
             check(DK.check_ladder(pages, n), f"check_ladder n={n}")
             check(len(pages) == 2, "페이지 2장")
+            gaps = DK.col_count(n) - 1
             for rungs in pages:
                 check(lo <= len(rungs) <= hi, f"페이지 가로줄 수 {lo}~{hi} (n={n}, {len(rungs)})")
-                cnt = [0] * (n - 1)
+                cnt = [0] * gaps
                 for r in rungs:
                     check(set(r) == {"i", "y"} and isinstance(r["i"], int) and isinstance(r["y"], float), "형식 {i, y}")
-                    check(0.0 < r["y"] < 1.0 and 0 <= r["i"] < n - 1, "범위")
+                    check(0.0 < r["y"] < 1.0 and 0 <= r["i"] < gaps, "범위")
                     cnt[r["i"]] += 1
                 check(min(cnt) >= 4, f"열 사이마다 페이지당 4개+ (n={n}, {min(cnt)})")
                 # 같은 열 사이·붙은 열 사이 최소 |Δy| (= 같은 높이 양옆 동시 갈림 없음)
@@ -135,6 +136,16 @@ def test_ladder_invariants():
             if n >= 3:
                 check(sum(1 for c in range(n) if m[c] == c) <= n // 3, f"항등 매핑 과다 아님 n={n}")
                 check(m != list(range(n)), "가짜 사다리(그대로 내려감) 아님")
+    # 2명: 가운데 여분 세로줄이 있어 가로줄 개수의 홀짝만으로 결과가 정해지지 않음
+    par = {(0, 0): 0, (0, 1): 0, (1, 0): 0, (1, 1): 0}
+    for _ in range(80):
+        pages = DK.make_ladder(2, rng)
+        check(DK.col_count(2) == 4 and DK.start_slots(2) == [0, 3], "2명 여분 세로줄")
+        total = sum(len(p) for p in pages)
+        m0 = DK.trace(pages, 0, 2)
+        par[(total % 2, m0)] += 1
+    check(sum(1 for v in par.values() if v) >= 3, f"2명 결과가 홀짝만으로 정해지지 않음 {par}")
+    check(par[(0, 0)] + par[(1, 0)] > 0 and par[(0, 1)] + par[(1, 1)] > 0, "2명 두 결과 모두 나옴")
     # 격자가 아님: 서로 다른 높이 값이 거의 가로줄 수만큼
     pages = DK.make_ladder(12, rng)
     ys = [r["y"] for r in pages[0]]
@@ -146,6 +157,14 @@ def test_ladder_invariants():
     bad[0] = bad[0] + [{"i": bad[0][0]["i"], "y": bad[0][0]["y"] + 0.001}]
     check(not DK.check_ladder(bad, 4), "간격 깨진 사다리 거절")
     check(not DK.check_ladder(DK.make_ladder(4, rng)[:1], 4), "페이지 1장 거절")
+
+
+def test_who():
+    print("호칭 님 중복 방지")
+    check(DK.who("현우") == "현우님", "님 붙임")
+    check(DK.who("현우님") == "현우님", "이미 님")
+    check(DK.who("  민수님  ") == "민수님", "공백·이미 님")
+    check(DK.who("") == "방장님", "빈 이름")
 
 
 def test_spread():
@@ -242,14 +261,25 @@ async def test_flow_and_secrecy():
     check(orders == [1, 2, 3, 4, 5], "선택 순서 1..5")
     st = host.last("dkstate")
     rv = st.get("rv")
-    check(rv is not None and len(rv["res"]) == 5, "공개 결과 5명")
+    check(rv is not None and rv["el"] < 0 and rv["dur"] > 5000, "공개 시작 시각(el<0)과 길이")
+    check("at" in rv, "벽시계 공개 시각")
+    check("res" not in rv and "bottom" not in rv, "공개 초반에는 결과 라벨을 보내지 않음")
+    # 연출 끝나기 전 다시하기·섞기 거절
+    await call(host, {"t": "dkshuffle"})
+    check(host.last("dkerr")["code"] == "not_ended", "연출 전 섞기 거절")
+    await call(host, {"t": "dkagain"})
+    check(host.last("dkerr")["code"] == "not_ended", "연출 전 다시하기 거절")
+    # 구슬 도착 직전(꼬리)에 결과 공개
+    advance(room.reveal_at + room.reveal_dur() - DK.REVEAL_TAIL_MS + 50 - DK.now())
+    st = room.state_msg()
+    rv = st.get("rv")
+    check(rv is not None and len(rv.get("res") or []) == 5, "도착 직전 공개 결과 5명")
     check(sum(r["w"] for r in rv["res"]) == 2, "당첨 2명")
     for r in rv["res"]:
-        check(DK.trace(room.ladder, r["s"]) == r["e"], "결과가 사다리 경로와 같음")
+        check(DK.trace(room.ladder, r["s"], room.n) == r["e"], "결과가 사다리 경로와 같음")
         check(rv["bottom"][r["e"]] == r["l"], "결과 라벨 = 도착 칸 라벨")
-    check(rv["el"] < 0 and rv["dur"] > 5000, "공개 시작 시각(el<0)과 길이")
 
-    # 공개 중 재접속: 경과 시간 합류
+    # 공개 중 재접속: 경과 시간 합류(결과 공개 직전의 시각에서)
     p4ws = wss[4]
     pid4 = DK.CONN[p4ws][1]
     tok4 = room.seats[pid4].token
@@ -257,13 +287,14 @@ async def test_flow_and_secrecy():
     await flush()
     check(not room.seats[pid4].on, "끊김 표시")
     check(any(p["id"] == pid4 and p["on"] == 0 for p in host.last("dkstate")["players"]), "다른 폰에 연결 끊김")
-    advance(4000)
     nw = FakeWS("p4b")
     await call(nw, {"t": "dkrejoin", "room": code, "pid": pid4, "token": tok4})
     j = nw.last("dkjoined")
     check(j and j.get("re") == 1 and j["pid"] == pid4, "토큰 재접속 성공")
     st = nw.last("dkstate")
-    check(st["phase"] == "reveal" and 2000 <= st["rv"]["el"] <= 3000, f"공개 중 합류 el={st['rv']['el']}")
+    el = st["rv"]["el"]
+    check(st["phase"] == "reveal" and el >= room.reveal_dur() - DK.REVEAL_TAIL_MS - 200, f"공개 중 합류 el={el}")
+    check(st["rv"].get("res"), "재접속 시점에 결과가 함께 옴(도착 직전)")
     # 잘못된 토큰
     bad = FakeWS("bad")
     await call(bad, {"t": "dkrejoin", "room": code, "pid": pid4, "token": "0" * 24})
@@ -271,17 +302,26 @@ async def test_flow_and_secrecy():
     await call(bad, {"t": "dkrejoin", "room": code, "pid": pid4, "token": ["x"]})
     check(bad.last("dkerr")["code"] == "no_seat", "토큰 자료형 검사")
 
+    # 연출이 아직 끝나기 전(꼬리 구간)이면 섞기 거절은 이미 위에서 확인. 끝까지 보낸 뒤 섞기.
+    advance(DK.REVEAL_TAIL_MS + 80)
+    check(room.reveal_ended(), "연출 종료")
     # 사다리만 새로 섞기: 선택 유지 · 새 사다리 · 바로 공개
     before = {s.pid: s.pick for s in room.players()}
     r0 = room.round
     await call(host, {"t": "dkshuffle"})
     check(room.phase == "reveal" and room.round == r0 + 1, "섞기 → 바로 공개")
     check({s.pid: s.pick for s in room.players()} == before, "섞기: 선택 그대로")
-    rv = nw.last("dkstate")["rv"]
+    # 섞기 직후(리드 중)에는 결과가 아직 없음 · 꼬리까지 보내야 보임
+    rv_early = nw.last("dkstate").get("rv") or {}
+    check("res" not in rv_early, "섞기 직후 결과 비노출")
+    advance(room.reveal_at + room.reveal_dur() - DK.REVEAL_TAIL_MS + 50 - DK.now())
+    st = room.state_msg()
+    rv = st["rv"]
     for r in rv["res"]:
-        check(DK.trace(room.ladder, r["s"]) == r["e"], "섞기 결과 일치")
+        check(DK.trace(room.ladder, r["s"], room.n) == r["e"], "섞기 결과 일치")
 
     # 같은 설정으로 다시: 선택 초기화 · 선택 단계
+    advance(DK.REVEAL_TAIL_MS + 80)
     for ws in wss[:4] + [nw]:
         ws.inbox.clear()
     await call(host, {"t": "dkagain"})
@@ -330,7 +370,9 @@ async def test_settings_and_labels():
     advance(DK.COUNTDOWN_MS + 1)
     await call(host, {"t": "dkpick", "col": 0})
     await call(wss[1], {"t": "dkpick", "col": 1})
-    rv = host.last("dkstate")["rv"]
+    check("res" not in (host.last("dkstate").get("rv") or {}), "설정 시험도 공개 초반 결과 비노출")
+    advance(room.reveal_at + room.reveal_dur() - DK.REVEAL_TAIL_MS + 50 - DK.now())
+    rv = room.state_msg()["rv"]
     check(sorted(rv["bottom"]) == sorted([room.pens[0], room.ll]), "칸마다 벌칙 라벨 배치")
     check(rv["bottom"][rv["win"].index(1)] == room.pens[0], "당첨 칸 = 벌칙")
     # 게임 중 설정 변경 거절
@@ -464,6 +506,7 @@ async def test_misc():
 
 async def main():
     test_ladder_invariants()
+    test_who()
     test_spread()
     await test_flow_and_secrecy()
     await test_settings_and_labels()

@@ -13,7 +13,7 @@
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (x) => x * x * (3 - 2 * x);
   const e1 = (x) => Math.pow(clamp(x, 0, 1), 1.7);                 // 1페이지: 천천히 시작해 빨라짐
-  const e2 = (x) => { x = clamp(x, 0, 1); return 0.4 * x + 0.6 * x * x; };   // 2페이지: 더 빨라지다 뚝
+  const e2 = (x) => { x = clamp(x, 0, 1); return 1 - Math.pow(1 - x, 2); };   // 2페이지: 1페이지 끝 속도를 이어 받아 마지막에 뚝
 
   function create(wrap, hooks) {
     hooks = hooks || {};
@@ -43,7 +43,9 @@
       const top = head + 6, bot = H - foot - 6;
       return { head, foot, top, bot, bodyH: bot - top };
     }
-    const colX = (i) => W * (i + 0.5) / D.n;
+    const colN = () => (D && D.cols) || D.n;
+    const slotsOf = () => (D && D.slots && D.slots.length) ? D.slots : [...Array(D.n).keys()];
+    const colX = (i) => W * (i + 0.5) / colN();
     const yPx = (G, y) => G.top + y * G.bodyH;
     const sorted = (rungs) => rungs.slice().sort((a, b) => a.y - b.y);
 
@@ -58,8 +60,8 @@
     }
     // 길: 페이지마다 꺾은선(열 번호·정규화 높이) + 가중 길이(가로는 0.55/n 로 짧게 쳐서 세로 흐름이 보이게)
     function trace(start) {
-      const HX = 0.55 / D.n;
-      let c = start;
+      const HX = 0.55 / colN();
+      let c = slotsOf()[start];
       const pages = D.sorted.map((rungs) => {
         const pts = [{ c, y: 0 }];
         const cross = [];
@@ -77,7 +79,7 @@
         for (let k = 1; k < pts.length; k++) if (pts[k].h) cross.push(cum[k - 1] / L);
         return { pts, cum, L, cross };
       });
-      return { pages, end: c, start };
+      return { pages, end: slotsOf().indexOf(c), start };
     }
     // s: 0~1 (그 페이지 안 진행) → 화면 좌표
     function posAt(path, p, s) {
@@ -90,7 +92,7 @@
       let f = seg > 0 ? clamp((d - P.cum[k - 1]) / seg, 0, 1) : 1;
       if (b.h) f = smooth(f);
       const ca = a.c + (b.c - a.c) * f, y = a.y + (b.y - a.y) * f;
-      return { x: W * (ca + 0.5) / D.n, y: yPx(G, y), k };
+      return { x: W * (ca + 0.5) / colN(), y: yPx(G, y), k };
     }
 
     // ---------------- 그리기
@@ -108,6 +110,7 @@
     }
     // 큰 글씨부터: 한 줄에 들어가면 한 줄, 아니면 같은 크기로 maxLines 줄까지 접기 → 안 되면 한 단계 작게
     function fitText(txt, maxW, maxLines, big, small) {
+      small = Math.max(8, small || 8);
       const chars = Array.from(txt);
       for (let fs = big; fs >= small; fs--) {
         g.font = `${fs}px ${FONT}`;
@@ -138,10 +141,21 @@
       g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
     }
 
+
+    function slotFlip(i) {
+      let t = 0;
+      for (let k = 0; k < i; k++) t += (win && win[k] ? 720 : 300);
+      return t;
+    }
+    function flipTotal() {
+      if (!D) return 0;
+      return slotFlip(D.n) + 80;
+    }
+
     function drawPage(p, ox) {
       if (!D) return;
       const G = geo(p);
-      const n = D.n;
+      const n = D.n, cn = colN();
       const cw = W / n;
       g.save();
       g.translate(ox, 0);
@@ -152,7 +166,7 @@
       g.lineCap = 'round';
       g.strokeStyle = '#6d6380';
       g.lineWidth = n > 9 ? 2.5 : 3;
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < cn; i++) {
         g.beginPath(); g.moveTo(colX(i), p === 0 ? G.head : 0); g.lineTo(colX(i), p === 1 ? H - G.foot : H); g.stroke();
       }
       // 가로줄
@@ -166,7 +180,7 @@
         for (const pl of D.players) {
           const path = paths[pl.id];
           if (!path) continue;
-          drawTrail(path, p, 0, 1, COLORS[pl.c % 12], pl.id === D.me ? 0.95 : 0.4, pl.id === D.me ? 5 : 3);
+          drawTrail(path, p, 0, 1, COLORS[pl.c % 12], pl.id === D.me ? 0.95 : 0.5, pl.id === D.me ? 5 : 4);
         }
       }
       // 연습선
@@ -192,7 +206,7 @@
       g.font = `11px ${FONT}`;
       g.textAlign = 'center'; g.textBaseline = 'middle';
       const y = top ? 11 : H - 11;
-      for (let i = 0; i < D.n; i++) {
+      for (let i = 0; i < colN(); i++) {
         g.beginPath();
         const x = colX(i);
         g.moveTo(x - 4, y - 3); g.lineTo(x + 4, y - 3); g.lineTo(x, y + 4); g.closePath(); g.fill();
@@ -201,8 +215,12 @@
     function playerAt(col) { return D.players.find((pl) => pl.pk === col) || null; }
     function drawStartCells(G, cw) {
       const pad = D.n > 9 ? 1.5 : 3;
+      const sl = slotsOf();
+      const cn = colN();
+      const sw = W / cn;
       for (let i = 0; i < D.n; i++) {
-        const x = i * cw + pad, w = cw - pad * 2, y = 4, h = G.head - 6;
+        const mid = colX(sl[i]);
+        const w = Math.min(cw, sw) - pad * 2, x = mid - w / 2, y = 4, h = G.head - 6;
         const pl = playerAt(i);
         const mine = pl && pl.id === D.me;
         rr(x, y, w, h, 8);
@@ -226,8 +244,8 @@
         if (pl) {
           // 닉네임은 2줄까지 접어 씀(12열에서도 8자 한글이 보이게) · 그래도 안 되면 3줄
           const nameTop = y + (big ? 16 : 22), nameBot = y + h - (big ? 10 : 14);
-          let t = fitText(pl.n, w - 2, 2, big ? 11 : 15, 7);
-          if (t.lines[t.lines.length - 1].endsWith('…')) t = fitText(pl.n, w - 2, 3, 9, 6);
+          let t = fitText(pl.n, w - 2, 2, big ? 11 : 15, 8);
+          if (t.lines[t.lines.length - 1].endsWith('…')) t = fitText(pl.n, w - 2, 3, 9, 8);
           g.font = `${t.fs}px ${FONT}`;
           const lh = t.fs + 1;
           const cy = (nameTop + nameBot) / 2;
@@ -245,8 +263,11 @@
       const pad = D.n > 9 ? 1.5 : 3;
       const now = performance.now();
       for (let i = 0; i < D.n; i++) {
-        const x = i * cw + pad, w = cw - pad * 2, h = G.foot - 6, y = H - h - 4;
-        const shown = showBottom && bottom && now >= flipAt + i * 60;
+        const sl = slotsOf();
+        const mid = colX(sl[i]);
+        const sw = W / colN();
+        const w = Math.min(cw, sw) - pad * 2, x = mid - w / 2, h = G.foot - 6, y = H - h - 4;
+        const shown = showBottom && bottom && now >= flipAt + slotFlip(i);
         const isWin = shown && win && win[i];
         rr(x, y, w, h, 8);
         g.fillStyle = shown ? (isWin ? '#ff8a3d' : '#2e3a33') : '#2a2436';
@@ -301,8 +322,8 @@
         const q = posAt(path, pageNow, sp);
         const mine = pl.id === D.me;
         const col = COLORS[pl.c % 12];
-        drawTrail(path, pageNow, mine ? 0 : Math.max(0, sp - 0.3), sp, col, mine ? 0.85 : 0.55, mine ? 6 : 3);
-        const r = mine ? 10 + Math.sin(t / 120) * 1.5 : 5.5;
+        drawTrail(path, pageNow, mine ? 0 : Math.max(0, sp - 0.28), sp, col, mine ? 0.85 : 0.65, mine ? 6 : 4.5);
+        const r = mine ? 11 + Math.sin(t / 120) * 1.5 : 8;
         if (mine) {
           g.shadowColor = col; g.shadowBlur = 18;
         }
@@ -369,7 +390,7 @@
         }
         if (page !== st.page) { page = st.page; if (hooks.onPage) hooks.onPage(page); }
       }
-      if (showBottom && tnow < flipAt + D.n * 60 + 50) again = true;
+      if (showBottom && tnow < flipAt + flipTotal()) again = true;
       if (dirty || again || drag) {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.clearRect(0, 0, W, H);
@@ -427,8 +448,11 @@
         if (d.draw) { strokes[d.draw.pg].pop(); }
         // 시작 칸 탭
         if (Math.round(pv) === 0 && D && d.y0 <= geo(0).head + 2 && hooks.onCellTap) {
-          const col = clamp(Math.floor(d.x0 / (W / D.n)), 0, D.n - 1);
-          hooks.onCellTap(col);
+          const sl = slotsOf();
+          const raw = d.x0 / (W / colN());
+          let best = 0, bd = 99;
+          sl.forEach((c, i) => { const dd = Math.abs(c + 0.5 - raw); if (dd < bd) { bd = dd; best = i; } });
+          hooks.onCellTap(best);
         }
         redraw();
         return;
@@ -494,7 +518,8 @@
         const r = cv.getBoundingClientRect();
         const G = geo(p);
         const y = p === 0 ? G.head / 2 : H - G.foot / 2;
-        return { x: r.left + colX(col), y: r.top + y };
+        const c = (slotsOf()[col] != null) ? slotsOf()[col] : col;
+        return { x: r.left + colX(c), y: r.top + y };
       },
       resize: size,
       colors: COLORS,

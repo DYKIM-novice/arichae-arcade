@@ -9,7 +9,7 @@
   const KEEP_MS = 3 * 3600 * 1000;
   const handlers = {};
   let ws = null, pingT = 0, retryT = 0, tries = 0, wanted = false, queue = [];
-  let seat = null, rtt = 120, state = 'idle';
+  let seat = null, rtt = 120, clockOff = 0, clockReady = false, state = 'idle';
 
   function load(code) {
     let s = null;
@@ -43,7 +43,10 @@
 
   function connect() {
     wanted = true;
-    if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+    if (ws && (ws.readyState === 0 || ws.readyState === 1)) {
+      if (ws.readyState === 1 && (state === 'offline' || state === 'retry' || state === 'closed')) setState('open');
+      return;
+    }
     clearTimeout(retryT);
     setState(tries ? 'retry' : 'connecting');
     try { ws = new WebSocket(url()); } catch (e) { retry(); return; }
@@ -64,6 +67,9 @@
       if (m.t === 'pong') {
         const d = Date.now() - Number(m.c);
         if (d >= 0 && d < 10000) rtt = rtt * 0.7 + d * 0.3;
+        if (typeof m.s === 'number') { clockOff = m.s + Math.max(0, d) / 2 - Date.now(); clockReady = true; }
+        if (state === 'offline' || state === 'retry' || state === 'closed') setState('open');
+        emit('pong', m);
         return;
       }
       if (m.t === 'dkjoined') {
@@ -94,7 +100,7 @@
   function raw(m) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } return false; }
   function send(m) { if (!raw(m)) { if (m.t !== 'dkpick' && m.t !== 'dkrand') queue.push(m); connect(); return false; } return true; }
 
-  window.addEventListener('online', () => { tries = 0; connect(); });
+  window.addEventListener('online', () => { tries = 0; if (ws && ws.readyState === 1) { setState('open'); raw({ t: 'ping', c: Date.now() }); return; } connect(); });
   window.addEventListener('offline', () => setState('offline'));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && wanted && (!ws || ws.readyState > 1)) { tries = 0; connect(); }
@@ -104,6 +110,6 @@
 
   window.DrinkNet = {
     connect, send, on, forget, stop, load: (code) => { seat = load(code); return seat; },
-    seat: () => seat, rtt: () => rtt, status: () => state, isOpen: () => !!ws && ws.readyState === 1,
+    seat: () => seat, rtt: () => rtt, clockOff: () => clockOff, clockReady: () => clockReady, status: () => state, isOpen: () => !!ws && ws.readyState === 1,
   };
 })();

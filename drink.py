@@ -51,6 +51,28 @@ def now() -> float:
     return time.monotonic() * 1000.0
 
 
+def wall_ms() -> float:
+    """pong·공개 시각과 같은 벽시계(초 단위 밀리초). 기기 시계 보정용."""
+    return time.time() * 1000.0
+
+
+def who(name: object) -> str:
+    """'님'이 이미 붙은 닉네임에 '님'을 한 번만 붙임."""
+    n = " ".join(str(name or "").split()) or "방장"
+    return n if n.endswith("님") else n + "님"
+
+
+def col_count(n: int) -> int:
+    """2명은 가운데 여분 세로줄 2개를 둬서, 가로줄 개수의 홀짝만으로 결과가 정해지지 않게 함."""
+    n = max(MIN_N, min(MAX_N, int(n)))
+    return 4 if n == 2 else n
+
+
+def start_slots(n: int) -> List[int]:
+    n = max(MIN_N, min(MAX_N, int(n)))
+    return [0, 3] if n == 2 else list(range(n))
+
+
 # ---------------------------------------------------------------- 연결
 _clean_name: Callable[[object], str] = lambda raw: (" ".join(str(raw or "").split()) or "플레이어")[:NAME_MAX]
 _codes_taken: Callable[[], object] = lambda: ()
@@ -189,7 +211,7 @@ def _page_rungs(n: int, rng) -> Optional[List[dict]]:
     """한 페이지. 순서를 섞어 '빽빽한 최소 배치'를 만든 뒤 남는 높이를 난수로 나눠 줌(실패하면 None)."""
     lo, hi = rung_range(n)
     k = rng.randint(lo, hi)
-    gaps = n - 1
+    gaps = col_count(n) - 1
     seq = [i for i in range(gaps) for _ in range(MIN_PER_GAP)]
     while len(seq) < k:
         seq.append(rng.randrange(gaps))
@@ -229,7 +251,7 @@ def _spacing_ok(rungs: List[dict], n: int) -> bool:
 
 
 def ladder_map(pages, n: int) -> List[int]:
-    return [trace(pages, c) for c in range(n)]
+    return [trace(pages, c, n) for c in range(n)]
 
 
 def fixed_ok(pages, n: int) -> bool:
@@ -256,40 +278,56 @@ def make_ladder(n: int, rng=None) -> List[List[dict]]:
             if page is None:
                 break
             pages.append(page)
-        if len(pages) == PAGES and fixed_ok(pages, n):
+        if len(pages) == PAGES and check_ladder(pages, n) and fixed_ok(pages, n):
             return pages
     raise RuntimeError("사다리를 만들 수 없어요")
 
 
-def trace(pages, start: int) -> int:
-    c = start
+def trace(pages, start: int, n: int = None) -> int:
+    """start 는 사람 칸(0..n-1). 내부 세로줄은 col_count/start_slots 를 따름."""
+    if n is None:
+        # 옛 호출 호환: 세로줄 수를 가로줄 i 로 추정
+        mx = 0
+        for rungs in pages:
+            for r in rungs:
+                mx = max(mx, int(r["i"]) + 1)
+        n = 2 if mx >= 3 else mx + 1
+    slots = start_slots(n)
+    c = slots[start]
     for rungs in pages:
         for r in sorted(rungs, key=lambda r: r["y"]):
             if r["i"] == c:
                 c += 1
             elif r["i"] == c - 1:
                 c -= 1
-    return c
+    if c not in slots:
+        raise ValueError("사다리가 시작 칸이 아닌 줄에서 끝났어요")
+    return slots.index(c)
 
 
 def check_ladder(pages, n: int) -> bool:
     if not isinstance(pages, list) or len(pages) != PAGES:
         return False
     lo, _hi = rung_range(n)
+    gaps = col_count(n) - 1
     for rungs in pages:
         if len(rungs) < lo:
             return False
-        cnt = [0] * (n - 1)
+        cnt = [0] * gaps
         for r in rungs:
             i, y = r.get("i"), r.get("y")
-            if not isinstance(i, int) or not 0 <= i < n - 1 or not isinstance(y, float) or not 0.0 < y < 1.0:
+            if not isinstance(i, int) or not 0 <= i < gaps or not isinstance(y, (int, float)) or not 0.0 < float(y) < 1.0:
                 return False
             cnt[i] += 1
         if min(cnt) < MIN_PER_GAP:
             return False
         if not _spacing_ok(rungs, n):
             return False
-    return sorted(trace(pages, c) for c in range(n)) == list(range(n))
+    try:
+        ends = [trace(pages, c, n) for c in range(n)]
+    except ValueError:
+        return False
+    return sorted(ends) == list(range(n))
 
 
 def win_block(win: List[bool]) -> bool:
@@ -380,6 +418,8 @@ class DRoom:
         self._bottom: Optional[List[str]] = None
         self._win: Optional[List[bool]] = None
         self.reveal_at = 0.0
+        self.reveal_at_wall = 0.0
+        self._pushed_res = False
         self.reveal = None         # 공개 뒤에만 채움
         self.empty_since = now()
         self.host_lost_at = 0.0
@@ -442,14 +482,26 @@ class DRoom:
     def do_reveal(self, lead: float = REVEAL_LEAD_MS) -> None:
         res = []
         for s in self.players():
-            end = trace(self.ladder, s.pick)
+            end = trace(self.ladder, s.pick, self.n)
             res.append({"id": s.pid, "s": s.pick, "e": end, "l": self._bottom[end], "w": 1 if self._win[end] else 0})
         self.reveal = {"bottom": list(self._bottom), "win": [1 if x else 0 for x in self._win], "res": res}
         self.phase = "reveal"
         self.reveal_at = now() + lead
+        self.reveal_at_wall = wall_ms() + lead
+        self._pushed_res = False
+        _arm_result_push(self)
 
     def reveal_dur(self) -> int:
         return REVEAL_PAGE_MS * PAGES + REVEAL_TURN_MS + REVEAL_TAIL_MS
+
+    def reveal_ended(self, t: Optional[float] = None) -> bool:
+        t = now() if t is None else t
+        return self.phase == "reveal" and t >= self.reveal_at + self.reveal_dur() - 20
+
+    def results_due(self, t: Optional[float] = None) -> bool:
+        """구슬이 도착하기 직전(꼬리 연출 시작)에 라벨·결과를 보냄."""
+        t = now() if t is None else t
+        return self.phase == "reveal" and self.reveal is not None and t >= self.reveal_at + self.reveal_dur() - REVEAL_TAIL_MS - 20
 
     def state_msg(self) -> dict:
         t = now()
@@ -461,11 +513,16 @@ class DRoom:
             d["notice"] = self.notice
         if self.phase in ("pick", "reveal") and self.ladder is not None:
             d["lad"] = self.ladder
+            d["cols"] = col_count(self.n)
+            d["slots"] = start_slots(self.n)
         if self.phase == "pick":
             d["openIn"] = int(self.open_at - t)
         if self.phase == "reveal" and self.reveal is not None:
-            d["rv"] = dict(self.reveal, el=int(t - self.reveal_at), dur=self.reveal_dur(),
-                           page=REVEAL_PAGE_MS, turn=REVEAL_TURN_MS)
+            rv = {"el": int(t - self.reveal_at), "at": int(self.reveal_at_wall),
+                  "dur": self.reveal_dur(), "page": REVEAL_PAGE_MS, "turn": REVEAL_TURN_MS}
+            if self.results_due(t):
+                rv.update(self.reveal)
+            d["rv"] = rv
         return d
 
     def push(self) -> None:
@@ -474,6 +531,21 @@ class DRoom:
             if s.ws is not None:
                 send(s.ws, msg)
         self.notice = ""
+
+
+def _arm_result_push(room: "DRoom") -> None:
+    """구슬 도착 직전에 결과 메시지를 한 번 밀어 줌(테스트는 시계만 앞서면 state_msg 로 확인)."""
+    when = room.reveal_at + room.reveal_dur() - REVEAL_TAIL_MS
+    delay = (when - now()) / 1000.0
+    async def later():
+        await asyncio.sleep(max(0.0, delay) + 0.02)
+        if room.phase == "reveal" and room.reveal and not getattr(room, "_pushed_res", False) and room.results_due():
+            room._pushed_res = True
+            room.push()
+    try:
+        asyncio.get_running_loop().create_task(later())
+    except RuntimeError:
+        pass
 
 
 # ---------------------------------------------------------------- 메시지 처리
@@ -608,7 +680,7 @@ def handle_sync(ws, msg: dict) -> None:
         send(ws, {"t": "dkjoined", "pid": seat.pid, "token": seat.token, "code": room.code, "name": seat.name, "g": room.game})
         if late:
             send(ws, {"t": "dkerr", "code": "started", "msg": "이미 시작됐어요. 이번 판은 구경하고, 대기실로 돌아오면 함께해요"})
-        room.notice = f"{seat.name}님이 들어왔어요"
+        room.notice = f"{who(seat.name)}이 들어왔어요"
         room.push()
         return
 
@@ -730,6 +802,8 @@ def handle_sync(ws, msg: dict) -> None:
             return err(ws, "not_host", "방장만 할 수 있어요")
         if t != "dklobby" and room.phase != "reveal":
             return err(ws, "bad_phase", "결과가 나온 뒤에 할 수 있어요")
+        if t != "dklobby" and not room.reveal_ended():
+            return err(ws, "not_ended", "연출이 끝난 뒤에 할 수 있어요")
         if t == "dkagain":
             room.start_pick()
         elif t == "dkshuffle":
@@ -805,7 +879,7 @@ def housekeeping(t: float) -> None:
                 nh = _pick_host(room)
                 if nh and nh != room.host and room.seats[nh].on:
                     room.host = nh
-                    room.notice = f"{room.seats[nh].name}님이 방장이 됐어요"
+                    room.notice = f"{who(room.seats[nh].name)}이 방장이 됐어요"
                     room.host_lost_at = 0.0
                     changed = True
             else:
@@ -822,6 +896,9 @@ def housekeeping(t: float) -> None:
             ROOMS.pop(code, None)
             log.info("[술게임관 %s] 방 정리 (접속 0명)", code)
             continue
+        if room.phase == "reveal" and room.reveal and not getattr(room, "_pushed_res", False) and room.results_due(t):
+            room._pushed_res = True
+            changed = True
         if changed:
             room.push()
 
