@@ -1,0 +1,436 @@
+"""술게임관(drink.py) 서버 모듈 단위 시험 — 실행: python tools/drink_test.py
+
+- 사다리 생성 불변식(페이지 2장·줄 12~14·겹침 없음·줄마다 1개+·열 사이 페이지마다 2개+·결과가 순열)
+- 선택 충돌(같은 칸 동시 → 먼저 처리된 쪽만), 카운트다운 전 선택 거절, 한 사람 1칸
+- 묻지마 · 방장 '남은 사람 전부 묻지마'
+- 공개 전 정보 비노출(공개 전 받은 모든 메시지에 라벨 배치·결과가 없음)
+- 재접속(토큰) · 잘못된 토큰 거절 · 공개 중 재접속하면 경과 시간(el) 합류
+- 다시하기(같은 설정으로 다시 / 사다리만 새로 섞기 / 대기실로)
+- 설정 검증(범위·라벨 길이·제어문자), 늦은 입장 관전, 빼기, 방장 승계, 방 코드 겹침 없음
+"""
+import asyncio
+import json
+import os
+import random
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import drink as DK  # noqa: E402
+
+CLOCK = [1_000_000.0]
+DK.now = lambda: CLOCK[0]
+
+
+def advance(ms):
+    CLOCK[0] += ms
+
+
+class FakeWS:
+    def __init__(self, name):
+        self.name = name
+        self.closed = False
+        self.inbox = []
+
+    async def send_text(self, text):
+        self.inbox.append(json.loads(text))
+
+    def last(self, t):
+        for m in reversed(self.inbox):
+            if m.get("t") == t:
+                return m
+        return None
+
+    def all(self, t):
+        return [m for m in self.inbox if m.get("t") == t]
+
+
+FAILS = []
+PASSES = [0]
+
+
+def check(cond, label):
+    if cond:
+        PASSES[0] += 1
+    else:
+        FAILS.append(label)
+        print("  실패:", label)
+
+
+async def flush():
+    for _ in range(6):
+        await asyncio.sleep(0)
+
+
+async def call(ws, msg):
+    DK._RATE.pop(ws, None)      # 시험은 속도 제한과 무관하게(속도 제한은 따로 시험)
+    DK.handle_sync(ws, msg)
+    await flush()
+
+
+def reset():
+    DK.ROOMS.clear()
+    DK.CONN.clear()
+    DK._SEND.clear()
+    DK._RATE.clear()
+
+
+async def make_room(n_people, n_set=None, w=1, **kw):
+    reset()
+    host = FakeWS("host")
+    await call(host, {"t": "dkjoin", "g": "ladder", "name": "방장"})
+    code = host.last("dkjoined")["code"]
+    if n_set is None:
+        n_set = n_people
+    await call(host, dict({"t": "dkset", "n": n_set, "w": w}, **kw))
+    wss = [host]
+    for i in range(1, n_people):
+        ws = FakeWS(f"p{i}")
+        await call(ws, {"t": "dkjoin", "g": "ladder", "room": code, "name": f"사람{i}"})
+        wss.append(ws)
+    return code, wss
+
+
+def secret_strings(room):
+    """공개 전에 절대 새면 안 되는 것: 라벨 배치 목록(JSON)·당첨 위치 목록."""
+    out = [json.dumps(room._bottom, ensure_ascii=False, separators=(",", ":")),
+           json.dumps([1 if x else 0 for x in room._win], separators=(",", ":"))]
+    return out
+
+
+# ---------------------------------------------------------------- 시험들
+def test_ladder_invariants():
+    print("사다리 불변식")
+    rng = random.Random(7)
+    for n in range(2, 13):
+        for _ in range(150):
+            pages = DK.make_ladder(n, rng)
+            check(DK.check_ladder(pages, n), f"check_ladder n={n}")
+            check(len(pages) == 2, "페이지 2장")
+            total = sum(len(p) for p in pages)
+            check(24 <= total <= 28, f"총 줄 수 24~28 (n={n}, {total})")
+            for rows in pages:
+                cnt = [0] * (n - 1)
+                for row in rows:
+                    check(len(row) >= 1, "줄마다 최소 1개")
+                    for i in row:
+                        check((i + 1) not in row, "같은 줄 겹침 없음")
+                        cnt[i] += 1
+                check(min(cnt) >= 2, f"열 사이 페이지마다 2개+ (n={n})")
+            ends = sorted(DK.trace(pages, c) for c in range(n))
+            check(ends == list(range(n)), "결과는 순열")
+    # 밀도: 가능한 자리 대비 대략 절반 언저리(n=8)
+    rng = random.Random(3)
+    fill = []
+    for _ in range(200):
+        pages = DK.make_ladder(8, rng)
+        for rows in pages:
+            for row in rows:
+                fill.append(len(row) / 7)
+    avg = sum(fill) / len(fill)
+    check(0.3 <= avg <= 0.6, f"밀도 약 50%(겹침 규칙 포함) avg={avg:.2f}")
+
+
+async def test_flow_and_secrecy():
+    print("흐름 · 공개 전 비노출 · 선택 충돌 · 묻지마")
+    code, wss = await make_room(5, w=2, wl="당첨🍺", ll="통과")
+    host = wss[0]
+    room = DK.ROOMS[code]
+    st = host.last("dkstate")
+    check(st["set"]["n"] == 5 and st["set"]["w"] == 2, "설정 반영")
+    check(len(st["players"]) == 5, "5명 입장")
+
+    # 방장 아닌 사람은 시작·설정 불가
+    await call(wss[1], {"t": "dkstart"})
+    check(wss[1].last("dkerr")["code"] == "not_host", "방장만 시작")
+    await call(wss[1], {"t": "dkset", "n": 3})
+    check(room.n == 5, "방장만 설정")
+
+    await call(host, {"t": "dkstart"})
+    check(room.phase == "pick", "선택 단계로")
+    st = host.last("dkstate")
+    check("lad" in st and st["openIn"] > 0, "사다리 구조와 카운트다운")
+
+    # 카운트다운 전 선택 거절
+    await call(wss[1], {"t": "dkpick", "col": 0})
+    check(wss[1].last("dkerr")["code"] == "not_open", "열리기 전 거절")
+    advance(DK.COUNTDOWN_MS + 10)
+
+    # 같은 칸 동시: 먼저 처리된 쪽만
+    DK.handle_sync(wss[1], {"t": "dkpick", "col": 2})
+    DK.handle_sync(wss[2], {"t": "dkpick", "col": 2})
+    await flush()
+    check(room.seats[DK.CONN[wss[1]][1]].pick == 2, "먼저 온 사람이 2번 칸")
+    check(room.seats[DK.CONN[wss[2]][1]].pick is None, "진 쪽은 선택 없음")
+    e = wss[2].last("dkerr")
+    check(e and e["code"] == "taken" and "먼저" in e["msg"], "진 쪽 안내 '방금 다른 분이 먼저 골랐어요'")
+
+    # 이미 고른 사람 변경 불가
+    await call(wss[1], {"t": "dkpick", "col": 3})
+    check(room.seats[DK.CONN[wss[1]][1]].pick == 2, "변경 불가")
+    # 범위 밖·이상한 값
+    for bad in (-1, 5, 99, "x", None, 1.5, [1], {"a": 1}, True):
+        await call(wss[2], {"t": "dkpick", "col": bad})
+    check(room.seats[DK.CONN[wss[2]][1]].pick is None, "잘못된 칸 거절")
+
+    await call(wss[2], {"t": "dkpick", "col": 0})
+    await call(wss[3], {"t": "dkrand"})
+    p3 = room.seats[DK.CONN[wss[3]][1]]
+    check(p3.pick is not None and p3.rnd and p3.pick not in (0, 2), "묻지마는 남은 칸")
+    check(room.phase == "pick", "아직 남은 사람 있음")
+
+    # 공개 전 모든 메시지에 비밀 없음
+    secrets_ = secret_strings(room)
+    for ws in wss:
+        for m in ws.inbox:
+            s = json.dumps(m, ensure_ascii=False, separators=(",", ":"))
+            for sec in secrets_:
+                check(sec not in s, f"비밀 비노출 ({ws.name}, {m.get('t')})")
+            check("rv" not in m and "bottom" not in m and "res" not in m, "공개 전 rv/bottom/res 없음")
+
+    # 방장: 남은 사람 전부 묻지마
+    await call(wss[1], {"t": "dkrandall"})
+    check(room.phase == "pick", "방장 아니면 전부 묻지마 불가")
+    await call(host, {"t": "dkrandall"})
+    check(room.phase == "reveal", "모두 골라 공개")
+    picks = [s.pick for s in room.players()]
+    check(sorted(picks) == list(range(5)), "모든 칸 한 명씩")
+    orders = sorted(s.po for s in room.players())
+    check(orders == [1, 2, 3, 4, 5], "선택 순서 1..5")
+    st = host.last("dkstate")
+    rv = st.get("rv")
+    check(rv is not None and len(rv["res"]) == 5, "공개 결과 5명")
+    check(sum(r["w"] for r in rv["res"]) == 2, "당첨 2명")
+    for r in rv["res"]:
+        check(DK.trace(room.ladder, r["s"]) == r["e"], "결과가 사다리 경로와 같음")
+        check(rv["bottom"][r["e"]] == r["l"], "결과 라벨 = 도착 칸 라벨")
+    check(rv["el"] < 0 and rv["dur"] > 5000, "공개 시작 시각(el<0)과 길이")
+
+    # 공개 중 재접속: 경과 시간 합류
+    p4ws = wss[4]
+    pid4 = DK.CONN[p4ws][1]
+    tok4 = room.seats[pid4].token
+    DK.on_close(p4ws)
+    await flush()
+    check(not room.seats[pid4].on, "끊김 표시")
+    check(any(p["id"] == pid4 and p["on"] == 0 for p in host.last("dkstate")["players"]), "다른 폰에 연결 끊김")
+    advance(4000)
+    nw = FakeWS("p4b")
+    await call(nw, {"t": "dkrejoin", "room": code, "pid": pid4, "token": tok4})
+    j = nw.last("dkjoined")
+    check(j and j.get("re") == 1 and j["pid"] == pid4, "토큰 재접속 성공")
+    st = nw.last("dkstate")
+    check(st["phase"] == "reveal" and 2000 <= st["rv"]["el"] <= 3000, f"공개 중 합류 el={st['rv']['el']}")
+    # 잘못된 토큰
+    bad = FakeWS("bad")
+    await call(bad, {"t": "dkrejoin", "room": code, "pid": pid4, "token": "0" * 24})
+    check(bad.last("dkerr")["code"] == "no_seat", "잘못된 토큰 거절")
+    await call(bad, {"t": "dkrejoin", "room": code, "pid": pid4, "token": ["x"]})
+    check(bad.last("dkerr")["code"] == "no_seat", "토큰 자료형 검사")
+
+    # 사다리만 새로 섞기: 선택 유지 · 새 사다리 · 바로 공개
+    before = {s.pid: s.pick for s in room.players()}
+    r0 = room.round
+    await call(host, {"t": "dkshuffle"})
+    check(room.phase == "reveal" and room.round == r0 + 1, "섞기 → 바로 공개")
+    check({s.pid: s.pick for s in room.players()} == before, "섞기: 선택 그대로")
+    rv = nw.last("dkstate")["rv"]
+    for r in rv["res"]:
+        check(DK.trace(room.ladder, r["s"]) == r["e"], "섞기 결과 일치")
+
+    # 같은 설정으로 다시: 선택 초기화 · 선택 단계
+    for ws in wss[:4] + [nw]:
+        ws.inbox.clear()
+    await call(host, {"t": "dkagain"})
+    check(room.phase == "pick" and all(s.pick is None for s in room.players()), "다시: 선택 초기화")
+    check(room.n == 5 and room.w == 2, "다시: 같은 설정")
+    secrets_ = secret_strings(room)
+    for ws in wss[:4] + [nw]:
+        for m in ws.inbox:
+            s = json.dumps(m, ensure_ascii=False, separators=(",", ":"))
+            check("rv" not in m, "다시 뒤 공개 전 rv 없음")
+            for sec in secrets_:
+                check(sec not in s, "다시 뒤 비밀 비노출")
+
+    # 대기실로
+    await call(host, {"t": "dklobby"})
+    check(room.phase == "lobby" and room.ladder is None and room._bottom is None, "대기실로")
+    check("lad" not in host.last("dkstate"), "대기실 상태엔 사다리 없음")
+
+
+async def test_settings_and_labels():
+    print("설정 검증 · 라벨")
+    code, wss = await make_room(2, n_set=6)
+    host = wss[0]
+    room = DK.ROOMS[code]
+    await call(host, {"t": "dkset", "n": 99, "w": 50})
+    check(room.n == 12 and room.w == 11, "인원 12·당첨 n-1 상한")
+    await call(host, {"t": "dkset", "n": 1, "w": 0})
+    check(room.n == 2 and room.w == 1, "최소 인원 2·당첨 1")
+    await call(host, {"t": "dkset", "n": 6, "w": 3, "wl": "<img src=x onerror=alert(1)>아주아주긴문구입니다", "ll": "\x00\x07통\n과  "})
+    check(len(room.wl) <= DK.LABEL_MAX, "라벨 12자 제한")
+    check(room.ll == "통 과", f"제어문자 제거·공백 정리 ({room.ll!r})")
+    await call(host, {"t": "dkset", "wl": "", "ll": 123})
+    check(room.wl == DK.DEFAULT_WIN and room.ll == DK.DEFAULT_LOSE, "빈 값·자료형 → 기본값")
+    await call(host, {"t": "dkset", "multi": True, "pens": ["원샷", "러브샷", "가" * 40, "넘침", "넘침2"]})
+    check(room.multi and len(room.pens) == 3, "벌칙 개수 = 당첨 개수")
+    check(all(len(p) <= DK.LABEL_MAX for p in room.pens), "벌칙 길이 제한")
+    await call(host, {"t": "dkset", "pens": "not a list"})
+    check(len(room.pens) == 3, "벌칙 자료형 검사")
+    await call(host, {"t": "dkset", "w": 5})
+    check(len(room.pens) == 5, "당첨 늘리면 벌칙 칸도")
+    # '지금 인원으로 시작' 자동 보정
+    await call(host, {"t": "dkstart"})
+    check(room.phase == "lobby" and host.last("dkerr")["code"] == "need_players", "인원 덜 참: 그냥 시작은 안내")
+    await call(host, {"t": "dkstart", "now": 1})
+    check(room.phase == "pick" and room.n == 2 and room.w == 1 and len(room.pens) == 1, "지금 인원으로 시작: 자동 보정")
+    advance(DK.COUNTDOWN_MS + 1)
+    await call(host, {"t": "dkpick", "col": 0})
+    await call(wss[1], {"t": "dkpick", "col": 1})
+    rv = host.last("dkstate")["rv"]
+    check(sorted(rv["bottom"]) == sorted([room.pens[0], room.ll]), "칸마다 벌칙 라벨 배치")
+    check(rv["bottom"][rv["win"].index(1)] == room.pens[0], "당첨 칸 = 벌칙")
+    # 게임 중 설정 변경 거절
+    await call(host, {"t": "dkset", "n": 5})
+    check(room.n == 2, "게임 중 설정 거절")
+
+
+async def test_late_join_kick_host():
+    print("늦은 입장 · 빼기 · 방장 승계 · 정리")
+    code, wss = await make_room(3)
+    host = wss[0]
+    room = DK.ROOMS[code]
+    # 빼기(시작 전)
+    victim = DK.CONN[wss[2]][1]
+    await call(wss[1], {"t": "dkkick", "pid": victim})
+    check(victim in room.seats, "방장만 빼기")
+    await call(host, {"t": "dkkick", "pid": victim})
+    check(victim not in room.seats and wss[2].last("dkkicked"), "빼기 + 본인 안내")
+    await call(wss[2], {"t": "dkpick", "col": 0})
+    check(wss[2].last("dkerr")["code"] == "no_room", "뺀 사람은 조작 불가")
+    # 꽉 찬 방
+    await call(host, {"t": "dkset", "n": 12})
+    extra = []
+    for i in range(10):
+        ws = FakeWS(f"x{i}")
+        await call(ws, {"t": "dkjoin", "room": code, "name": "같은이름"})
+        extra.append(ws)
+    names = [s.name for s in room.players()]
+    check(len(set(names)) == len(names), "같은 이름은 번호를 붙여 구분")
+    check(len(room.players()) == 12, "12명 꽉 참")
+    over = FakeWS("over")
+    await call(over, {"t": "dkjoin", "room": code, "name": "넘침"})
+    check(over.last("dkerr")["code"] == "full", "13번째 거절")
+    # 늦은 입장 → 관전
+    await call(host, {"t": "dkkick", "pid": DK.CONN[extra[-1]][1]})
+    await call(host, {"t": "dkstart", "now": 1})
+    check(room.phase == "pick" and room.n == 11, "11명 시작")
+    late = FakeWS("late")
+    await call(late, {"t": "dkjoin", "room": code, "name": "늦음"})
+    check(any(m.get("code") == "started" for m in late.all("dkerr")), "늦은 입장 '이미 시작됐어요'")
+    advance(DK.COUNTDOWN_MS + 1)
+    await call(late, {"t": "dkpick", "col": 0})
+    check(all(s.pick is None for s in room.players()), "관전자는 못 고름")
+    check(len(late.last("dkstate")["players"]) == 11, "관전자는 명단에 없음")
+    # 판 중 빼기 불가
+    await call(host, {"t": "dkkick", "pid": DK.CONN[wss[1]][1]})
+    check(DK.CONN[wss[1]][1] in room.seats, "판 중 빼기 불가")
+    # 방장 승계
+    host_pid = room.host
+    DK.on_close(host)
+    await flush()
+    advance(DK.HOST_HANDOVER_MS - 1000)
+    DK.housekeeping(DK.now())
+    check(room.host == host_pid, "승계 전엔 그대로")
+    advance(2000)
+    DK.housekeeping(DK.now())
+    check(room.host != host_pid and room.seats[room.host].on, "방장 승계")
+    # 판 중 끊긴 자리는 오래 지나도 유지
+    advance(DK.SEAT_KEEP_MS + 1000)
+    DK.housekeeping(DK.now())
+    check(host_pid in room.seats, "판 중 끊긴 자리 유지")
+    # 대기실로 → 관전자 참가자로, 끊긴 자리는 시간 지나면 정리
+    await call(DK.ROOMS[code].seats[room.host].ws, {"t": "dklobby"})
+    check(not any(s.spec for s in room.seats.values()), "대기실: 관전자 → 참가자")
+    for s in room.seats.values():
+        if not s.on and s.disc_at:
+            s.disc_at = DK.now() - DK.SEAT_KEEP_MS - 10
+    DK.housekeeping(DK.now())
+    check(host_pid not in room.seats, "대기실: 오래 끊긴 자리 정리")
+    # 모두 끊김 → 일정 시간 뒤 방 정리
+    for s in list(room.seats.values()):
+        if s.ws is not None:
+            DK.on_close(s.ws)
+    await flush()
+    DK.housekeeping(DK.now())
+    advance(DK.ROOM_EMPTY_MS + 1000)
+    DK.housekeeping(DK.now())
+    check(code not in DK.ROOMS, "빈 방 정리")
+
+
+async def test_misc():
+    print("기타 · 코드 겹침 · 속도 제한 · 가짜 메시지")
+    reset()
+    taken = {str(c) for c in range(1000, 10000)}
+    taken.discard("4321")
+    DK.bind(codes_taken=lambda: taken)
+    ws = FakeWS("a")
+    await call(ws, {"t": "dkjoin", "name": "가"})
+    check(ws.last("dkjoined")["code"] == "4321", "다른 관 방 코드와 겹치지 않음")
+    DK.bind(codes_taken=lambda: ())
+    # 없는 방·없는 게임
+    w2 = FakeWS("b")
+    await call(w2, {"t": "dkjoin", "room": "0000", "name": "나"})
+    check(w2.last("dkerr")["code"] == "no_room", "없는 방")
+    await call(w2, {"t": "dkjoin", "g": "poker", "name": "나"})
+    check(w2.last("dkerr")["code"] == "bad_game", "없는 게임")
+    # 방에 없는데 조작
+    for t in ("dkpick", "dkstart", "dkset", "dkrandall", "dkagain", "dkshuffle"):
+        await call(w2, {"t": t, "col": 0})
+        check(w2.last("dkerr")["code"] == "no_room", f"방 밖 {t} 거절")
+    # 결과 전 다시하기 거절
+    await call(ws, {"t": "dkagain"})
+    check(ws.last("dkerr")["code"] == "bad_phase", "결과 전 다시 거절")
+    await call(ws, {"t": "dkwhat"})
+    check(ws.last("dkerr")["code"] == "bad_input", "모르는 메시지")
+    # 속도 제한
+    w3 = FakeWS("c")
+    ok = sum(1 for _ in range(100) if DK.allow_rate(w3, 5.0))
+    check(15 <= ok <= 25, f"속도 제한 순간 상한 ({ok})")
+    check(DK.allow_rate(w3, 6.0), "시간 지나면 다시 허용")
+    # 닉네임 8자
+    w4 = FakeWS("d")
+    await call(w4, {"t": "dkjoin", "room": ws.last("dkjoined")["code"], "name": "가나다라마바사아자차"})
+    check(len(w4.last("dkjoined")["name"]) <= 8, "닉네임 8자")
+    # 1명이면 시작 불가
+    reset()
+    solo = FakeWS("solo")
+    await call(solo, {"t": "dkjoin", "name": "혼자"})
+    await call(solo, {"t": "dkstart", "now": 1})
+    check(solo.last("dkerr")["code"] == "need_players", "1명 시작 불가")
+    # 판 중 나가기: 자리 유지 → 방장이 묻지마로 정리 가능
+    code, wss = await make_room(3)
+    room = DK.ROOMS[code]
+    await call(wss[0], {"t": "dkstart"})
+    advance(DK.COUNTDOWN_MS + 1)
+    await call(wss[2], {"t": "dkleave"})
+    check(len(room.players()) == 3, "판 중 나가도 자리 유지")
+    await call(wss[0], {"t": "dkrandall"})
+    check(room.phase == "reveal", "남은 사람 전부 묻지마로 공개")
+
+
+async def main():
+    test_ladder_invariants()
+    await test_flow_and_secrecy()
+    await test_settings_and_labels()
+    await test_late_join_kick_host()
+    await test_misc()
+    print(f"\n통과 {PASSES[0]} · 실패 {len(FAILS)}")
+    if FAILS:
+        sys.exit(1)
+    print("술게임관 시험 모두 통과")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

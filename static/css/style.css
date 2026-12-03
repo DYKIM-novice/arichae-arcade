@@ -3109,3 +3109,5 @@ g.opr-ghost { opacity: .45; }
 .mg-lb-go { display: flex; align-items: center; justify-content: center; width: 100%; }
 .mg-how { margin-top: 10px; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.5; }
 /* === merge === */
+/* === drink === 술게임관 모드 버튼 */
+.mode-seg button[data-mode="drink"].on { background: linear-gradient(135deg, #3a2a5c, #8a3d6b 55%, #e0913a); color: #fff; box-shadow: 0 4px 0 #2a1a40; }

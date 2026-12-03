@@ -1,0 +1,783 @@
+/* 아리채 오락실 · 술게임관 화면 흐름 (게임 id 'ladder')
+   입장(방 만들기/코드·링크·QR 참가) → 대기실(설정·빼기) → 3·2·1 → 고르기(먼저 확정한 사람이 먼저) → 공개 → 결과
+   - 글자는 모두 textContent 로 넣어요(사용자 글자를 HTML 로 해석하지 않음)
+   - 탭하면 100ms 안에 반응: pointerdown 에 .pressed + 짧은 진동 */
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const NET = window.DrinkNet, SND = window.DrinkSfx, SFX = SND.SFX;
+  const GAME = 'ladder';
+  const params = new URLSearchParams(location.search);
+  const urlRoom = /^\d{4}$/.test(params.get('room') || '') ? params.get('room') : '';
+
+  const S = {
+    pid: null, room: null, spec: false,
+    cdRound: -1, openAt: 0, open: false, cdTimer: 0,
+    pending: -1, pendT: 0,
+    revealKey: null, ended: false, endInfo: null,
+    practice: false, penSel: 0,
+    lastPicks: 0, qrFor: '',
+    confirmCol: -1, rejoining: false,
+  };
+
+  // ---------------------------------------------------------------- 공통 UI
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  let toastT = 0;
+  function toast(msg, ms) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastT);
+    toastT = setTimeout(() => t.classList.remove('show'), ms || 2400);
+  }
+  function show(id) {
+    ['#s-home', '#s-lobby', '#s-game'].forEach((k) => { $(k).hidden = k !== id; });
+    document.body.classList.toggle('in-game', id === '#s-game');
+    if (id !== '#s-game') { $('#sheet').hidden = true; $('#btn-show-result').hidden = true; }
+    if (id === '#s-game') requestAnimationFrame(() => ladder.resize());
+  }
+  function setAppH() {
+    const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    document.documentElement.style.setProperty('--app-h', Math.round(h) + 'px');
+  }
+  setAppH();
+  window.addEventListener('resize', setAppH);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', setAppH);
+
+  // 눌림 반응 (100ms 안에)
+  let pressedEl = null;
+  document.addEventListener('pointerdown', (e) => {
+    SND.unlock();
+    const b = e.target.closest('button, .tap');
+    if (!b || b.disabled) return;
+    if (pressedEl) pressedEl.classList.remove('pressed');
+    pressedEl = b;
+    b.classList.add('pressed');
+    SND.vibrate(12);
+  }, { passive: true });
+  const unpress = () => { if (pressedEl) { pressedEl.classList.remove('pressed'); pressedEl = null; } };
+  ['pointerup', 'pointercancel', 'pointerleave', 'blur'].forEach((ev) => document.addEventListener(ev, unpress, { passive: true }));
+  document.addEventListener('dblclick', (e) => e.preventDefault());
+
+  // 확인창
+  let cfResolve = null, cfPrevFocus = null, cfOpenedAt = 0;
+  function confirmBox(msg, sub, yes) {
+    if (cfResolve) closeConfirm(false);
+    $('#cf-msg').textContent = msg;
+    $('#cf-sub').textContent = sub || '';
+    $('#cf-yes').textContent = yes || '확인';
+    $('#confirm').hidden = false;
+    cfOpenedAt = performance.now();
+    cfPrevFocus = document.activeElement;
+    setTimeout(() => $('#cf-yes').focus(), 0);
+    return new Promise((res) => { cfResolve = res; });
+  }
+  function closeConfirm(v) {
+    $('#confirm').hidden = true;
+    const r = cfResolve;
+    cfResolve = null;
+    S.confirmCol = -1;
+    if (cfPrevFocus && cfPrevFocus.focus) try { cfPrevFocus.focus(); } catch (e) { /* 무시 */ }
+    if (r) r(v);
+  }
+  $('#cf-yes').addEventListener('click', () => { SFX.tap(); closeConfirm(true); });
+  $('#cf-no').addEventListener('click', () => { SFX.tap(); closeConfirm(false); });
+  // 바깥 톡하면 닫힘 · 단, 연 직후(손가락을 뗄 때 따라오는 click)는 무시 — 사다리 칸 탭으로 연 확인창이 바로 닫히던 문제
+  $('#confirm').addEventListener('click', (e) => { if (e.target.id === 'confirm' && performance.now() - cfOpenedAt > 450) closeConfirm(false); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!$('#confirm').hidden) closeConfirm(false);
+      else if (!$('#qr-big').hidden) $('#qr-big').hidden = true;
+    }
+    if (e.key === 'Tab' && !$('#confirm').hidden) {   // 확인창 안에서만 포커스 돌기
+      const a = $('#cf-no'), b = $('#cf-yes');
+      if (document.activeElement !== a && document.activeElement !== b) { e.preventDefault(); b.focus(); }
+    }
+  });
+
+  // 소리·진동 토글
+  function renderToggles() {
+    $('#btn-sound').textContent = SND.isMuted() ? '🔇' : '🔊';
+    $('#btn-sound').classList.toggle('off', SND.isMuted());
+    $('#btn-sound').setAttribute('aria-pressed', String(!SND.isMuted()));
+    $('#btn-vibe').classList.toggle('off', !SND.isVibe());
+    $('#btn-vibe').setAttribute('aria-pressed', String(SND.isVibe()));
+  }
+  $('#btn-sound').addEventListener('click', () => { SND.setMuted(!SND.isMuted()); SND.unlock(); SFX.tap(); renderToggles(); toast(SND.isMuted() ? '소리를 껐어요' : '소리를 켰어요', 1200); });
+  $('#btn-vibe').addEventListener('click', () => { SND.setVibe(!SND.isVibe()); SND.vibrate(40); renderToggles(); toast(SND.isVibe() ? '진동을 켰어요' : '진동을 껐어요', 1200); });
+  renderToggles();
+
+  // 연결 상태
+  let offT = 0;
+  NET.on('_status', (st) => {
+    const c = $('#conn');
+    c.className = 'conn ' + st;
+    $('#conn-txt').textContent = st === 'open' ? '연결됨' : st === 'offline' ? '오프라인' : st === 'connecting' ? '연결 중' : '다시 연결 중';
+    clearTimeout(offT);
+    if (st === 'open') $('#offline').hidden = true;
+    else offT = setTimeout(() => {
+      $('#offline').hidden = false;
+      $('#offline').textContent = navigator.onLine === false ? '인터넷 연결이 끊겼어요 · 연결되면 저절로 다시 들어가요' : '서버와 연결이 끊겼어요 · 다시 연결하는 중…';
+    }, st === 'offline' ? 0 : 2500);
+  });
+
+  // ---------------------------------------------------------------- 연출(번쩍임·파티클)
+  const fxCv = $('#fx'), fx = fxCv.getContext('2d');
+  let parts = [], fxRaf = 0;
+  function fxSize() { const d = Math.min(2, window.devicePixelRatio || 1); fxCv.width = innerWidth * d; fxCv.height = innerHeight * d; fx.setTransform(d, 0, 0, d, 0, 0); }
+  fxSize();
+  window.addEventListener('resize', fxSize);
+  function burst(x, y, colors, n, power) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, v = (2 + Math.random() * 6) * (power || 1);
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 4 * (power || 1), life: 60 + Math.random() * 50, c: colors[i % colors.length], s: 4 + Math.random() * 6, r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4 });
+    }
+    if (!fxRaf) fxRaf = requestAnimationFrame(fxStep);
+  }
+  function fxStep() {
+    fxRaf = 0;
+    fx.clearRect(0, 0, innerWidth, innerHeight);
+    parts = parts.filter((p) => p.life > 0 && p.y < innerHeight + 40);
+    for (const p of parts) {
+      p.vy += 0.22; p.vx *= 0.985; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.life--;
+      fx.save(); fx.globalAlpha = Math.min(1, p.life / 30); fx.translate(p.x, p.y); fx.rotate(p.r);
+      fx.fillStyle = p.c; fx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); fx.restore();
+    }
+    if (parts.length) fxRaf = requestAnimationFrame(fxStep);
+  }
+  function flash(orange) {
+    const f = $('#flash');
+    f.classList.remove('go', 'orange');
+    void f.offsetWidth;
+    if (orange) f.classList.add('orange');
+    f.classList.add('go');
+  }
+
+  // ---------------------------------------------------------------- 사다리
+  const ladder = window.DrinkLadder.create($('#lad-wrap'), {
+    onCellTap: (col) => tryPick(col),
+    onPage: (p) => renderPageNav(p),
+    onTick: (sp) => SFX.tick(sp),
+    onTurn: () => {
+      const b = $('#turn-banner');
+      b.hidden = true; void b.offsetWidth; b.hidden = false;
+      SFX.whoosh();
+      SND.vibrate(25);
+      setTimeout(() => { b.hidden = true; }, 1000);
+    },
+    onEnd: (skipped) => revealEnd(skipped),
+  });
+  const COLORS = window.DrinkLadder.COLORS;
+  function renderPageNav(p) {
+    $('#pg').textContent = (p + 1) + '/2';
+    const lock = ladder.revealing();
+    $('#btn-prev').disabled = lock || p === 0;
+    $('#btn-next').disabled = lock || p === 1;
+  }
+  $('#btn-prev').addEventListener('click', () => { SFX.tap(); ladder.setPage(0, true); });
+  $('#btn-next').addEventListener('click', () => { SFX.tap(); ladder.setPage(1, true); });
+  $('#btn-practice').addEventListener('click', () => {
+    S.practice = !S.practice;
+    ladder.setPractice(S.practice);
+    $('#btn-practice').setAttribute('aria-pressed', String(S.practice));
+    $('#btn-practice').textContent = S.practice ? '✏️ 연습선 켬' : '✏️ 연습선';
+    toast(S.practice ? '손가락으로 길을 따라 그려 보세요 (내 화면에만 보여요)' : '좌우로 쓸어 페이지를 넘겨요', 1800);
+  });
+  $('#btn-erase').addEventListener('click', () => { SFX.tap(); ladder.clearPractice(); });
+
+  // ---------------------------------------------------------------- 입장
+  const inName = $('#in-name'), inCode = $('#in-code');
+  try { inName.value = localStorage.getItem('drink_name') || ''; } catch (e) { /* 무시 */ }
+  if (urlRoom) {
+    inCode.value = urlRoom;
+    $('#join-room-box').hidden = false;
+    $('#join-room-msg').textContent = urlRoom + '번 방에 초대받았어요';
+    $('#btn-create').className = 'btn btn-sub tap';
+  }
+  function nameOk() {
+    const n = inName.value.trim();
+    if (!n) { toast('닉네임을 넣어 주세요'); inName.focus(); SFX.bad(); return null; }
+    try { localStorage.setItem('drink_name', n); } catch (e) { /* 무시 */ }
+    return n;
+  }
+  function join(code) {
+    const name = nameOk();
+    if (!name) return;
+    if (code != null && !/^\d{4}$/.test(code)) { toast('방 코드 4자리를 넣어 주세요'); inCode.focus(); SFX.bad(); return; }
+    SFX.go();
+    NET.forget();
+    NET.send(code ? { t: 'dkjoin', g: GAME, room: code, name } : { t: 'dkjoin', g: GAME, name });
+  }
+  $('#btn-create').addEventListener('click', () => join(null));
+  $('#btn-join').addEventListener('click', () => join(inCode.value.trim()));
+  $('#btn-join-link').addEventListener('click', () => join(urlRoom));
+  inCode.addEventListener('input', () => { inCode.value = inCode.value.replace(/\D/g, '').slice(0, 4); });
+  inCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(inCode.value.trim()); });
+  inName.addEventListener('keydown', (e) => { if (e.key === 'Enter') inName.blur(); });
+
+  // ---------------------------------------------------------------- 대기실
+  function inviteUrl(code) { return location.origin + '/static/drink.html?room=' + code; }
+  function makeQr(code) {
+    if (S.qrFor === code || !window.qrcode) return;
+    S.qrFor = code;
+    try {
+      const q = window.qrcode(0, 'M');
+      q.addData(inviteUrl(code));
+      q.make();
+      const src = q.createDataURL(6, 2);
+      $('#qr-img').src = src;
+      $('#qr-big-img').src = src;
+      $('#qr-big-code').textContent = code;
+    } catch (e) { /* QR 실패해도 코드·링크로 참가 가능 */ }
+  }
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) {
+      const ta = el('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (x) { ok = false; }
+      ta.remove(); return ok;
+    }
+  }
+  $('#btn-copy').addEventListener('click', async () => {
+    if (!S.room) return;
+    toast((await copyText(inviteUrl(S.room.code))) ? '초대 링크를 복사했어요' : '복사가 안 돼요. 방 코드 ' + S.room.code + '를 알려 주세요');
+  });
+  $('#btn-share').addEventListener('click', async () => {
+    if (!S.room) return;
+    const url = inviteUrl(S.room.code);
+    if (navigator.share) {
+      try { await navigator.share({ title: '술자리 사다리게임', text: '방 코드 ' + S.room.code + ' · 같이 사다리 타요!', url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    toast((await copyText(url)) ? '초대 링크를 복사했어요' : '방 코드 ' + S.room.code + '를 알려 주세요');
+  });
+  $('#btn-qr').addEventListener('click', () => { $('#qr-big').hidden = false; $('#qr-close').focus(); });
+  $('#qr-close').addEventListener('click', () => { $('#qr-big').hidden = true; });
+  $('#qr-big').addEventListener('click', (e) => { if (e.target.id === 'qr-big') $('#qr-big').hidden = true; });
+
+  const isHost = () => !!(S.room && S.room.host === S.pid);
+  function playerById(id) { return S.room ? S.room.players.find((p) => p.id === id) : null; }
+
+  function renderLobby(st) {
+    $('#tb-title').textContent = '사다리 · 대기실';
+    $('#lb-code').textContent = st.code;
+    makeQr(st.code);
+    const host = isHost();
+    const n = st.set.n, cnt = st.players.length;
+    $('#lb-count').textContent = cnt + ' / ' + n + '명';
+    // 참가자
+    const ul = $('#lb-players');
+    ul.textContent = '';
+    st.players.forEach((p) => {
+      const li = el('li', p.on ? '' : 'off');
+      const dot = el('span', 'dot'); dot.style.background = COLORS[p.c % 12];
+      li.append(dot, el('span', 'nm', p.n));
+      if (p.id === st.host) li.appendChild(el('span', 'tag host', '👑 방장'));
+      if (p.id === S.pid) li.appendChild(el('span', 'tag me', '나'));
+      if (!p.on) li.appendChild(el('span', 'tag off', '연결 끊김'));
+      if (host && p.id !== S.pid) {
+        const k = el('button', 'kick tap', '빼기');
+        k.type = 'button';
+        k.dataset.kick = p.id;
+        k.setAttribute('aria-label', p.n + '님 빼기');
+        li.appendChild(k);
+      }
+      ul.appendChild(li);
+    });
+    for (let i = cnt; i < n; i++) ul.appendChild(el('li', 'empty', '빈자리 · 기다리는 중'));
+    // 설정
+    $('#set-host').hidden = !host;
+    $('#set-guest').hidden = host;
+    $('#set-note').textContent = host ? '방장만 바꿀 수 있어요' : '방장이 정해요';
+    const s = st.set;
+    if (host) {
+      $('#v-n').textContent = s.n;
+      $('#v-w').textContent = s.w;
+      document.querySelector('[data-step="n"][data-d="-1"]').disabled = s.n <= Math.max(2, cnt);
+      document.querySelector('[data-step="n"][data-d="1"]').disabled = s.n >= st.max;
+      document.querySelector('[data-step="w"][data-d="-1"]').disabled = s.w <= 1;
+      document.querySelector('[data-step="w"][data-d="1"]').disabled = s.w >= s.n - 1;
+      if (document.activeElement !== $('#in-wl')) $('#in-wl').value = s.wl;
+      if (document.activeElement !== $('#in-ll')) $('#in-ll').value = s.ll;
+      $('#sw-multi').setAttribute('aria-checked', String(!!s.multi));
+      $('#pens-box').hidden = !s.multi;
+      if (s.multi) renderPens(s, st.presets || []);
+    } else {
+      $('#set-sum').textContent = `${s.n}명 · 당첨 ${s.w}개 · 당첨 칸 「${s.multi ? '칸마다 다른 벌칙' : s.wl}」 · 꽝 칸 「${s.ll}」`;
+      const sp = $('#set-sum-pens');
+      sp.textContent = '';
+      if (s.multi) s.pens.forEach((p, i) => sp.appendChild(el('li', '', `당첨 ${i + 1}: ${p}`)));
+    }
+    // 시작 버튼
+    const bs = $('#btn-start'), bn = $('#btn-start-now');
+    if (host) {
+      bs.hidden = false;
+      const full = cnt >= n;
+      bs.classList.toggle('wait', !full);
+      bs.textContent = full ? `게임 시작 (${cnt}명)` : `${cnt}/${n}명 모이는 중…`;
+      bn.hidden = full || cnt < 2;
+      bn.textContent = `지금 인원(${cnt}명)으로 시작`;
+      $('#lb-help').textContent = full ? '모두 모였어요! 시작하면 3·2·1 뒤에 칸을 골라요' : cnt < 2 ? '방 코드·링크·QR로 친구를 불러 주세요' : '덜 모여도 지금 인원으로 시작할 수 있어요';
+    } else {
+      bs.hidden = true; bn.hidden = true;
+      const h = playerById(st.host);
+      $('#lb-help').textContent = `${h ? h.n : '방장'}님이 시작하길 기다려요 (${cnt}/${n}명)`;
+    }
+  }
+  function renderPens(s, presets) {
+    const box = $('#pens');
+    const inputs = box.querySelectorAll('input');
+    if (inputs.length !== s.pens.length) {
+      box.textContent = '';
+      s.pens.forEach((p, i) => {
+        const row = el('label', 'pen');
+        row.appendChild(el('span', '', '당첨 ' + (i + 1)));
+        const inp = el('input', 'inp');
+        inp.maxLength = 12;
+        inp.dataset.i = i;
+        inp.setAttribute('aria-label', '당첨 ' + (i + 1) + ' 벌칙');
+        row.appendChild(inp);
+        box.appendChild(row);
+      });
+    }
+    S.penSel = Math.min(S.penSel, s.pens.length - 1);
+    box.querySelectorAll('input').forEach((inp, i) => {
+      if (document.activeElement !== inp) inp.value = s.pens[i];
+      inp.classList.toggle('sel', i === S.penSel);
+    });
+    const chips = $('#chips');
+    if (chips.childElementCount !== presets.length) {
+      chips.textContent = '';
+      presets.forEach((p) => {
+        const c = el('button', 'chip tap', p);
+        c.type = 'button';
+        c.dataset.chip = p;
+        chips.appendChild(c);
+      });
+    }
+  }
+  function sendSet(extra) {
+    const s = S.room.set;
+    NET.send(Object.assign({ t: 'dkset', n: s.n, w: s.w }, extra || {}));
+  }
+  document.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
+    if (!S.room || !isHost()) return;
+    SFX.tap();
+    const s = S.room.set, d = Number(b.dataset.d);
+    if (b.dataset.step === 'n') sendSet({ n: s.n + d, w: Math.min(s.w, s.n + d - 1) });
+    else sendSet({ w: s.w + d });
+  }));
+  let txtT = 0;
+  function textSend(key, inp) {
+    clearTimeout(txtT);
+    txtT = setTimeout(() => { if (S.room && isHost()) sendSet({ [key]: inp.value }); }, 500);
+  }
+  $('#in-wl').addEventListener('input', () => textSend('wl', $('#in-wl')));
+  $('#in-ll').addEventListener('input', () => textSend('ll', $('#in-ll')));
+  $('#in-wl').addEventListener('change', () => { clearTimeout(txtT); sendSet({ wl: $('#in-wl').value }); });
+  $('#in-ll').addEventListener('change', () => { clearTimeout(txtT); sendSet({ ll: $('#in-ll').value }); });
+  $('#sw-multi').addEventListener('click', () => { if (!S.room || !isHost()) return; SFX.tap(); sendSet({ multi: !S.room.set.multi }); });
+  function pensNow() { return Array.from($('#pens').querySelectorAll('input')).map((i) => i.value); }
+  $('#pens').addEventListener('focusin', (e) => {
+    if (e.target.dataset.i == null) return;
+    S.penSel = Number(e.target.dataset.i);
+    $('#pens').querySelectorAll('input').forEach((x, i) => x.classList.toggle('sel', i === S.penSel));
+  });
+  $('#pens').addEventListener('input', () => { clearTimeout(txtT); txtT = setTimeout(() => sendSet({ pens: pensNow() }), 500); });
+  $('#pens').addEventListener('change', () => { clearTimeout(txtT); sendSet({ pens: pensNow() }); });
+  $('#chips').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-chip]');
+    if (!c || !S.room) return;
+    SFX.tap();
+    const inputs = $('#pens').querySelectorAll('input');
+    if (!inputs.length) return;
+    const i = Math.min(S.penSel, inputs.length - 1);
+    inputs[i].value = c.dataset.chip;
+    sendSet({ pens: pensNow() });
+    S.penSel = (i + 1) % inputs.length;
+    inputs.forEach((x, j) => x.classList.toggle('sel', j === S.penSel));
+  });
+  $('#lb-players').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-kick]');
+    if (!b) return;
+    const p = playerById(b.dataset.kick);
+    if (!p) return;
+    if (await confirmBox(`${p.n}님을 뺄까요?`, '멈춘 분 때문에 시작을 못 할 때 써요', '빼기')) NET.send({ t: 'dkkick', pid: p.id });
+  });
+  $('#btn-start').addEventListener('click', () => {
+    if (!S.room || !isHost()) return;
+    if (S.room.players.length < S.room.set.n) {
+      SFX.bad();
+      toast(S.room.players.length >= 2 ? '아직 다 안 모였어요 · 아래 「지금 인원으로 시작」도 돼요' : '2명 이상 있어야 시작할 수 있어요');
+      return;
+    }
+    SFX.go();
+    NET.send({ t: 'dkstart', g: GAME });
+  });
+  $('#btn-start-now').addEventListener('click', async () => {
+    if (!S.room || !isHost()) return;
+    const cnt = S.room.players.length;
+    const w = Math.min(S.room.set.w, cnt - 1);
+    if (await confirmBox(`지금 ${cnt}명으로 시작할까요?`, `인원수는 ${cnt}명, 당첨은 ${w}개로 맞춰요`, '시작')) {
+      SFX.go();
+      NET.send({ t: 'dkstart', g: GAME, now: 1 });
+    }
+  });
+
+  // ---------------------------------------------------------------- 게임
+  function me() { return S.room ? S.room.players.find((p) => p.id === S.pid) : null; }
+  function takenBy(col) { return S.room.players.find((p) => p.pk === col) || null; }
+
+  async function tryPick(col) {
+    const st = S.room;
+    if (!st || st.phase !== 'pick') return;
+    const m = me();
+    if (!m) { toast('이번 판은 구경 중이에요'); return; }
+    if (m.pk != null) { toast(`이미 ${m.pk + 1}번 칸을 골랐어요`); return; }
+    if (!S.open) { toast('3·2·1 뒤에 열려요'); return; }
+    if (S.pending >= 0) return;
+    const t = takenBy(col);
+    if (t) { SFX.bad(); toast(`${col + 1}번 칸은 ${t.n}님이 골랐어요`); return; }
+    SFX.tap();
+    S.confirmCol = col;
+    const ok = await confirmBox(`${col + 1}번 칸으로 정할까요?`, '한 번 정하면 바꿀 수 없어요', '정하기');
+    if (!ok || !S.room || S.room.phase !== 'pick') return;
+    if (takenBy(col)) { lostRace(); return; }
+    S.pending = col;
+    ladder.setPending(col);
+    NET.send({ t: 'dkpick', g: GAME, col, r: S.room.round });
+    clearTimeout(S.pendT);
+    S.pendT = setTimeout(() => { if (S.pending >= 0) { clearPending(); toast('응답이 늦어요 · 다시 눌러 주세요'); } }, 5000);
+    renderPick(S.room);
+  }
+  function clearPending() { S.pending = -1; clearTimeout(S.pendT); ladder.setPending(-1); if (S.room) renderPick(S.room); }
+  function lostRace() {
+    clearPending();
+    SFX.bad();
+    SND.vibrate([30, 40, 30]);
+    toast('방금 다른 분이 먼저 골랐어요');
+  }
+  $('#pick-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-col]');
+    if (b) tryPick(Number(b.dataset.col));
+  });
+  $('#btn-rand').addEventListener('click', async () => {
+    const m = me();
+    if (!S.room || !m || m.pk != null) return;
+    if (!S.open) { toast('3·2·1 뒤에 열려요'); return; }
+    if (await confirmBox('묻지마로 정할까요?', '남은 칸 중 아무 데나 정해져요', '묻지마!')) {
+      S.pending = 99;
+      NET.send({ t: 'dkrand', g: GAME });
+      clearTimeout(S.pendT);
+      S.pendT = setTimeout(() => { if (S.pending >= 0) clearPending(); }, 5000);
+    }
+  });
+  $('#btn-randall').addEventListener('click', async () => {
+    if (!S.room || !isHost()) return;
+    const rest = S.room.players.filter((p) => p.pk == null).length;
+    if (!rest) return;
+    if (await confirmBox(`아직 안 고른 ${rest}명을 모두 묻지마로 정할까요?`, '남은 칸에 무작위로 넣어요 · 되돌릴 수 없어요', '모두 정하기')) NET.send({ t: 'dkrandall', g: GAME });
+  });
+
+  function runCountdown(st) {
+    S.cdRound = st.round;
+    S.openAt = performance.now() + st.openIn;
+    S.open = st.openIn <= 0;
+    ladder.setOpen(S.open);
+    clearInterval(S.cdTimer);
+    const cd = $('#countdown');
+    if (S.open) { cd.hidden = true; return; }
+    let last = -1;
+    cd.hidden = false;
+    cd.classList.remove('go');
+    const step = () => {
+      const left = S.openAt - performance.now();
+      if (left <= 0) {
+        clearInterval(S.cdTimer);
+        S.open = true;
+        ladder.setOpen(true);
+        cd.textContent = '';
+        cd.classList.add('go');
+        const sp = el('span', '', '고르세요!');
+        cd.appendChild(sp);
+        SFX.go();
+        SND.vibrate(40);
+        setTimeout(() => { cd.hidden = true; }, 700);
+        if (S.room) renderPick(S.room);
+        return;
+      }
+      const sec = Math.ceil(left / 1000);
+      if (sec !== last) {
+        last = sec;
+        cd.textContent = '';
+        cd.appendChild(el('span', '', String(sec)));
+        SFX.count();
+        SND.vibrate(15);
+      }
+    };
+    step();
+    S.cdTimer = setInterval(step, 50);
+  }
+
+  function renderPick(st) {
+    const m = me();
+    const host = isHost();
+    const n = st.set.n;
+    const picked = st.players.filter((p) => p.pk != null).length;
+    const grid = $('#pick-grid');
+    const mine = m && m.pk != null;
+    grid.hidden = !!mine || st.phase !== 'pick';
+    $('#pick-mine').hidden = !mine || st.phase !== 'pick';
+    if (!grid.hidden) {
+      if (grid.childElementCount !== n) {
+        grid.textContent = '';
+        for (let i = 0; i < n; i++) {
+          const b = el('button', 'pk tap');
+          b.type = 'button';
+          b.dataset.col = i;
+          b.appendChild(el('span', 'num', String(i + 1)));
+          b.appendChild(el('small', 'who', ''));
+          grid.appendChild(b);
+        }
+      }
+      grid.querySelectorAll('.pk').forEach((b, i) => {
+        const t = takenBy(i);
+        b.className = 'pk tap ' + (t ? 'taken' : 'free') + (S.open ? ' open' : '') + (S.pending === i ? ' pending' : '');
+        b.style.background = t ? COLORS[t.c % 12] : '';
+        b.querySelector('.who').textContent = t ? `${t.n} · ${t.po}번째` : S.pending === i ? '보내는 중' : '';
+        b.disabled = !!t || !m || !S.open;
+        b.setAttribute('aria-label', t ? `${i + 1}번 칸 · ${t.n}님이 ${t.po}번째로 골랐어요` : `${i + 1}번 칸 고르기`);
+      });
+    }
+    if (mine) {
+      const box = $('#pick-mine');
+      box.textContent = '';
+      const sw = el('span', 'sw'); sw.style.background = COLORS[m.c % 12];
+      box.append(sw, el('span', '', `내 칸 ${m.pk + 1}번 (${m.po}번째${m.rnd ? ' · 묻지마' : ''})`), el('span', '', `· ${picked}/${n}명 골랐어요`));
+    }
+    const rand = $('#btn-rand');
+    rand.hidden = !m || mine || st.phase !== 'pick';
+    rand.disabled = !S.open;
+    const ra = $('#btn-randall');
+    ra.hidden = !(host && st.phase === 'pick' && S.open && picked < n);
+    $('.g-btns').classList.toggle('two', !rand.hidden && !ra.hidden);
+    // 안내
+    const g = $('#g-status');
+    g.textContent = '';
+    if (st.phase === 'pick') {
+      if (!S.open) g.append('곧 열려요! 시작 칸을 미리 봐 두세요');
+      else if (!m) g.append(`구경 중이에요 · ${picked}/${n}명 골랐어요`);
+      else if (!mine) { g.append(el('b', '', '시작 칸'), `을 골라 주세요 · ${picked}/${n}명 골랐어요`); }
+      else g.append(`다른 분을 기다리는 중 · ${picked}/${n}명`);
+      const off = st.players.filter((p) => p.pk == null && !p.on).map((p) => p.n);
+      if (off.length && S.open) g.append(el('span', 'off-note', ` · 연결 끊김: ${off.join(', ')}${host ? ' (남은 사람 전부 묻지마로 정할 수 있어요)' : ''}`));
+    }
+  }
+
+  function renderGame(st) {
+    $('#tb-title').textContent = '사다리 ' + st.code;
+    ladder.setData({ n: st.set.n, pages: st.lad, players: st.players, me: S.pid, round: st.round });
+    const m = me();
+    if (st.phase === 'pick') {
+      if (S.revealKey !== null) {   // 다시하기: 공개 상태 정리
+        S.revealKey = null; S.ended = false;
+        ladder.stopReveal(); ladder.hideBottom(); ladder.setPage(0, false);
+        $('#sheet').hidden = true; $('#btn-show-result').hidden = true;
+      }
+      if (S.cdRound !== st.round) { runCountdown(st); ladder.setPage(0, false); S.lastPicks = 0; }
+      // 내 선택 결과
+      if (S.pending >= 0 && m && m.pk != null) {
+        clearPending();
+        SFX.lock();
+        SND.vibrate([20, 30, 20]);
+      } else if (S.pending >= 0 && S.pending !== 99) {
+        const t = takenBy(S.pending);
+        if (t && t.id !== S.pid) lostRace();
+      }
+      if (S.confirmCol >= 0 && takenBy(S.confirmCol)) { closeConfirm(false); lostRace(); }
+      const picked = st.players.filter((p) => p.pk != null).length;
+      if (picked > S.lastPicks && S.lastPicks > 0 && !(m && m.pk != null && S.lastPicks === picked - 1 && m.po === picked)) SFX.other();
+      S.lastPicks = picked;
+      $('#g-panel').hidden = false;
+      renderPick(st);
+    } else if (st.phase === 'reveal' && st.rv) {
+      clearInterval(S.cdTimer); $('#countdown').hidden = true;
+      if (!$('#confirm').hidden) closeConfirm(false);
+      if (S.pending >= 0) clearPending();
+      $('#g-panel').hidden = true;
+      const key = String(st.round);
+      if (S.revealKey !== key) {
+        S.revealKey = key;
+        S.ended = false;
+        S.rv = st.rv;
+        $('#sheet').hidden = true; $('#btn-show-result').hidden = true;
+        ladder.hideBottom();
+        const elMs = st.rv.el + Math.min(400, NET.rtt() / 2);
+        if (elMs < 0) { SFX.drum(); SND.vibrate(30); }
+        ladder.startReveal(st.rv, elMs);
+        const g = $('#g-status');
+        g.textContent = '';
+        if (!S.ended) {
+          g.append(el('b', '', '모두 골랐어요!'), ' 두구두구… 길을 따라 내려가요');
+          if (elMs < 0) setTimeout(() => { if (S.revealKey === key && !S.ended) { g.textContent = ''; g.append('두구두구… 내 구슬을 따라가 보세요'); } }, -elMs);
+        }
+      } else if (S.ended) {
+        renderSheet();   // 방장이 바뀌었을 수 있음
+      }
+    }
+    renderPageNav(ladder.page());
+  }
+
+  function revealEnd(skipped) {
+    const st = S.room;
+    if (!st || !st.rv) return;
+    const rv = st.rv;
+    S.ended = true;
+    ladder.showBottom(rv.bottom, rv.win, skipped);
+    renderPageNav(1);
+    const mineRes = rv.res.find((r) => r.id === S.pid);
+    const g = $('#g-status');
+    g.textContent = '';
+    const winners = rv.res.filter((r) => r.w).map((r) => (playerById(r.id) || { n: '?' }).n);
+    if (mineRes) g.append(mineRes.w ? el('b', '', `당첨! ${mineRes.l}`) : `${mineRes.l} · 살았다!`, ` · 당첨 ${winners.join(', ')}`);
+    else g.append('결과 · 당첨 ', el('b', '', winners.join(', ')));
+    if (!skipped) {
+      SFX.stop();
+      const cols = rv.win.map((w, i) => (w ? i : -1)).filter((i) => i >= 0);
+      setTimeout(() => {
+        if (mineRes && mineRes.w) {
+          flash(true);
+          SFX.alarm();
+          SND.vibrate([200, 80, 200, 80, 400]);
+        } else {
+          flash(false);
+          if (mineRes) SFX.fanfare(); else SFX.alarm();
+          SND.vibrate(mineRes ? 60 : [80, 60, 80]);
+        }
+        cols.forEach((c) => {
+          const p = ladder.cellCenter(1, c);
+          const big = mineRes && mineRes.e === c;
+          burst(p.x, p.y, big ? ['#ff8a3d', '#ffd43b', '#fff', '#ff6b6b'] : ['#ff8a3d', '#ffd43b', '#fff'], big ? 90 : 36, big ? 1.4 : 0.9);
+        });
+      }, 120);
+    }
+    setTimeout(() => { if (S.ended && S.room && S.room.phase === 'reveal') openSheet(); }, skipped ? 0 : 1600);
+  }
+
+  function renderSheet() {
+    const st = S.room;
+    if (!st || !st.rv) return;
+    const rv = st.rv;
+    const mineRes = rv.res.find((r) => r.id === S.pid);
+    const my = $('#my-result');
+    my.textContent = '';
+    my.className = 'my-result' + (mineRes && mineRes.w ? ' win' : '');
+    if (mineRes) {
+      my.append(el('span', 'small', mineRes.w ? '🍺 당첨이에요!' : '🎉 살았다!'), el('span', 'big disp', mineRes.l), el('span', 'small', `${mineRes.s + 1}번 칸에서 출발했어요`));
+    } else {
+      my.append(el('span', 'small', '이번 판은 구경했어요'), el('span', 'big disp', '결과'));
+    }
+    const body = $('#res-body');
+    body.textContent = '';
+    const rows = rv.res.slice().sort((a, b) => (b.w - a.w) || (a.s - b.s));
+    rows.forEach((r) => {
+      const p = playerById(r.id) || { n: '?', c: 0 };
+      const tr = el('tr', (r.w ? 'win' : '') + (r.id === S.pid ? ' me' : ''));
+      const td1 = el('td');
+      const sw = el('span', 'sw'); sw.style.background = COLORS[p.c % 12];
+      td1.append(sw, p.n);
+      tr.append(td1, el('td', '', String(r.s + 1)), el('td', '', r.l));
+      body.appendChild(tr);
+    });
+    const host = isHost();
+    $('#sheet-host').hidden = !host;
+    $('#sheet-wait').hidden = host;
+    const h = playerById(st.host);
+    $('#sheet-wait').textContent = `${h ? h.n : '방장'}님이 다음 판을 고르고 있어요…`;
+  }
+  function openSheet() {
+    renderSheet();
+    $('#sheet').hidden = false;
+    $('#btn-show-result').hidden = true;
+    setTimeout(() => { const b = isHost() ? $('#btn-again') : $('#btn-close-sheet'); try { b.focus({ preventScroll: true }); } catch (e) { /* 무시 */ } }, 50);
+  }
+  $('#btn-close-sheet').addEventListener('click', () => { $('#sheet').hidden = true; $('#btn-show-result').hidden = false; });
+  $('#btn-show-result').addEventListener('click', openSheet);
+  $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') { $('#sheet').hidden = true; $('#btn-show-result').hidden = false; } });
+  let hostBusy = 0;
+  function hostAct(t) {
+    if (!isHost() || Date.now() - hostBusy < 800) return;
+    hostBusy = Date.now();
+    SFX.go();
+    NET.send({ t, g: GAME });
+  }
+  $('#btn-again').addEventListener('click', () => hostAct('dkagain'));
+  $('#btn-shuffle').addEventListener('click', () => hostAct('dkshuffle'));
+  $('#btn-lobby').addEventListener('click', () => hostAct('dklobby'));
+
+  // ---------------------------------------------------------------- 서버 메시지
+  NET.on('dkjoined', (m) => {
+    S.pid = m.pid;
+    S.rejoining = false;
+    if (!m.re) toast(m.code + '번 방에 들어왔어요', 1500);
+    try { history.replaceState(null, '', location.pathname + '?room=' + m.code); } catch (e) { /* 무시 */ }
+  });
+  NET.on('dkstate', (st) => {
+    S.room = st;
+    S.spec = !st.players.some((p) => p.id === S.pid);
+    if (st.notice) toast(st.notice);
+    if (st.phase === 'lobby') {
+      if (S.revealKey !== null || S.cdRound !== -1) {
+        S.revealKey = null; S.ended = false; S.cdRound = -1;
+        ladder.stopReveal(); ladder.hideBottom();
+        clearInterval(S.cdTimer); $('#countdown').hidden = true;
+      }
+      show('#s-lobby');
+      renderLobby(st);
+    } else {
+      show('#s-game');
+      renderGame(st);
+    }
+  });
+  function toHome(msg) {
+    S.pid = null; S.room = null; S.revealKey = null; S.cdRound = -1;
+    ladder.stopReveal();
+    clearInterval(S.cdTimer); $('#countdown').hidden = true;
+    $('#tb-title').textContent = '술게임관';
+    show('#s-home');
+    if (msg) toast(msg, 3000);
+  }
+  NET.on('dkerr', (m) => {
+    if (m.code === 'taken') { lostRace(); return; }
+    if (m.code === 'no_seat') { toHome(S.rejoining || S.pid ? m.msg : ''); S.rejoining = false; return; }
+    if (m.code === 'moved') { NET.stop(); toHome('다른 화면에서 같은 자리로 들어왔어요 · 이 화면은 멈췄어요'); return; }
+    if (m.code === 'already' || m.code === 'bad_phase' || m.code === 'not_open' || m.code === 'stale') clearPending();
+    if (m.msg) { toast(m.msg); if (m.code !== 'started') SFX.bad(); }
+  });
+  NET.on('dkkicked', (m) => toHome(m.msg || '방에서 나왔어요'));
+  NET.on('dkleft', () => toHome(''));
+  NET.on('_open', () => { if (!NET.seat() && S.pid) toHome('자리가 정리됐어요. 다시 들어와 주세요'); });
+
+  $('#btn-leave').addEventListener('click', async () => {
+    if (await confirmBox('방에서 나갈까요?', '나가면 이 방 자리가 없어져요', '나가기')) {
+      NET.send({ t: 'dkleave' });
+      NET.forget();
+      try { history.replaceState(null, '', location.pathname); } catch (e) { /* 무시 */ }
+      toHome('');
+    }
+  });
+
+  // 시작
+  const had = NET.load(urlRoom);
+  if (had) {
+    S.rejoining = true;
+    $('#join-room-box').hidden = false;
+    $('#join-room-msg').textContent = had.code + '번 방으로 다시 들어가는 중…';
+  }
+  show('#s-home');
+  NET.connect();
+})();

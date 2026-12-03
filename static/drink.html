@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#15121c">
+<title>술게임관 · 아리채 오락실</title>
+<meta name="description" content="술자리 사다리게임 · 2~12명 · 방 코드·링크·QR로 모여 가로줄 가득한 사다리를 함께 타요">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="아리채 오락실">
+<meta property="og:title" content="술게임관 · 술자리 사다리게임">
+<meta property="og:description" content="링크를 열고 닉네임만 넣으면 같이 해요. 당첨 칸은 끝까지 비밀!">
+<meta property="og:locale" content="ko_KR">
+<!-- 아리채 오락실 · 술게임관 (서버 권위: drink.py, 메시지 접두사 dk, 게임 id 'ladder')
+     - js/drink/qrcode.js  QR 만들기(qrcode-generator, MIT · 외부 네트워크 없음)
+     - js/drink/net.js     웹소켓·자동 재연결·재접속(dkrejoin)
+     - js/drink/sfx.js     Web Audio 합성 효과음·진동(허브 설정 키 그대로)
+     - js/drink/ladder.js  사다리 그리기·연습선·페이지 넘김·공개 애니메이션
+     - js/drink/app.js     화면 흐름(입장 → 대기실 → 고르기 → 공개 → 결과) -->
+<link rel="stylesheet" href="css/drink.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <a class="tb-back tap" href="/" aria-label="아리채 오락실로 돌아가기">‹ 오락실</a>
+    <div class="tb-title disp" id="tb-title">술게임관</div>
+    <div class="tb-right">
+      <span class="conn" id="conn" role="status" aria-live="polite"><i></i><span id="conn-txt">연결 중</span></span>
+      <button type="button" class="icon-btn tap" id="btn-sound" aria-label="소리 켜기/끄기">🔊</button>
+      <button type="button" class="icon-btn tap" id="btn-vibe" aria-label="진동 켜기/끄기">📳</button>
+    </div>
+  </header>
+  <div class="offline" id="offline" hidden>인터넷 연결이 끊겼어요 · 다시 연결하는 중…</div>
+
+  <!-- 입장: 게임 고르기 + 방 만들기/참가 -->
+  <main class="screen" id="s-home">
+    <h1 class="disp hero">🍻 술게임관</h1>
+    <p class="sub">어두운 술자리에서도 잘 보이게 만들었어요</p>
+    <div class="game-cards" id="game-cards">
+      <button type="button" class="game-card tap on" data-g="ladder" aria-pressed="true">
+        <b class="disp">술자리 사다리게임</b>
+        <span>2~12명 · 가로줄 가득한 2페이지 사다리 · 먼저 고른 사람이 먼저!</span>
+      </button>
+      <div class="game-card soon" aria-hidden="true">
+        <b class="disp">곧 더 많은 술게임이 와요</b>
+        <span>다음 게임을 준비하고 있어요</span>
+      </div>
+    </div>
+    <div class="card join-card">
+      <label class="lbl" for="in-name">닉네임 <small>(최대 8자)</small></label>
+      <input id="in-name" class="inp" maxlength="8" autocomplete="nickname" placeholder="예: 민수" enterkeyhint="done">
+      <div class="join-room" id="join-room-box" hidden>
+        <div class="join-room-msg" id="join-room-msg"></div>
+        <button type="button" class="btn btn-main tap" id="btn-join-link">이 방에 들어가기</button>
+      </div>
+      <button type="button" class="btn btn-main tap" id="btn-create">방 만들기</button>
+      <div class="or">또는 방 코드로 참가</div>
+      <div class="code-row">
+        <input id="in-code" class="inp code-inp" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4자리" aria-label="방 코드 4자리">
+        <button type="button" class="btn btn-sub tap" id="btn-join">참가</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- 대기실 -->
+  <main class="screen" id="s-lobby" hidden>
+    <div class="card code-card">
+      <div class="code-left">
+        <div class="lbl">방 코드</div>
+        <div class="code-big disp" id="lb-code">----</div>
+        <div class="code-btns">
+          <button type="button" class="btn btn-sub sm tap" id="btn-copy">링크 복사</button>
+          <button type="button" class="btn btn-sub sm tap" id="btn-share">공유</button>
+        </div>
+      </div>
+      <button type="button" class="qr tap" id="btn-qr" aria-label="QR 크게 보기"><img id="qr-img" alt="방 참가 QR"></button>
+    </div>
+
+    <div class="list-head"><span>참가자</span><span id="lb-count"></span></div>
+    <ul class="players" id="lb-players"></ul>
+
+    <div class="card settings" id="lb-settings">
+      <div class="list-head"><span>게임 설정</span><span class="hint" id="set-note"></span></div>
+      <div id="set-host">
+        <div class="set-row">
+          <span class="set-lbl">인원수</span>
+          <div class="stepper">
+            <button type="button" class="step tap" data-step="n" data-d="-1" aria-label="인원 줄이기">−</button>
+            <b id="v-n">4</b><small>명</small>
+            <button type="button" class="step tap" data-step="n" data-d="1" aria-label="인원 늘리기">+</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <span class="set-lbl">당첨 개수</span>
+          <div class="stepper">
+            <button type="button" class="step tap" data-step="w" data-d="-1" aria-label="당첨 줄이기">−</button>
+            <b id="v-w">1</b><small>개</small>
+            <button type="button" class="step tap" data-step="w" data-d="1" aria-label="당첨 늘리기">+</button>
+          </div>
+        </div>
+        <label class="set-col"><span class="set-lbl">당첨 칸 문구</span><input id="in-wl" class="inp" maxlength="12" placeholder="당첨🍺"></label>
+        <label class="set-col"><span class="set-lbl">꽝 칸 문구</span><input id="in-ll" class="inp" maxlength="12" placeholder="통과"></label>
+        <div class="set-row">
+          <span class="set-lbl">칸마다 다른 벌칙</span>
+          <button type="button" class="switch tap" id="sw-multi" role="switch" aria-checked="false" aria-label="칸마다 다른 벌칙"><i></i></button>
+        </div>
+        <div id="pens-box" hidden>
+          <div class="pens" id="pens"></div>
+          <div class="hint">눌러서 넣기 (선택한 칸에 들어가요)</div>
+          <div class="chips" id="chips"></div>
+        </div>
+      </div>
+      <div id="set-guest" hidden>
+        <div class="sum" id="set-sum"></div>
+        <ul class="sum-pens" id="set-sum-pens"></ul>
+      </div>
+    </div>
+    <button type="button" class="btn btn-ghost sm tap" id="btn-leave">방 나가기</button>
+    <div class="lobby-pad"></div>
+    <div class="actions" id="lb-actions">
+      <div class="lb-help" id="lb-help"></div>
+      <button type="button" class="btn btn-main tap" id="btn-start">게임 시작</button>
+      <button type="button" class="btn btn-sub tap" id="btn-start-now" hidden>지금 인원으로 시작</button>
+    </div>
+  </main>
+
+  <!-- 게임 -->
+  <main class="screen game" id="s-game" hidden>
+    <div class="g-status" id="g-status" aria-live="polite"></div>
+    <div class="lad-wrap" id="lad-wrap">
+      <div class="turn-banner disp" id="turn-banner" hidden>2페이지로!</div>
+    </div>
+    <div class="g-tools">
+      <button type="button" class="tool tap" id="btn-practice" aria-pressed="false" aria-label="연습선 켜기/끄기">✏️ 연습선</button>
+      <button type="button" class="tool tap" id="btn-erase" aria-label="연습선 지우기">지우기</button>
+      <button type="button" class="tool tap" id="btn-prev" aria-label="이전 페이지">◀ 이전</button>
+      <span class="pg" id="pg">1/2</span>
+      <button type="button" class="tool tap" id="btn-next" aria-label="다음 페이지">다음 ▶</button>
+    </div>
+    <div class="g-panel" id="g-panel">
+      <div class="pick-grid" id="pick-grid"></div>
+      <div class="pick-mine" id="pick-mine" hidden></div>
+      <div class="g-btns">
+        <button type="button" class="btn btn-sub tap" id="btn-rand">🎲 묻지마</button>
+        <button type="button" class="btn btn-warn tap" id="btn-randall" hidden>남은 사람 전부 묻지마</button>
+      </div>
+    </div>
+    <button type="button" class="btn btn-main tap result-pill" id="btn-show-result" hidden>결과 보기</button>
+  </main>
+
+  <!-- 결과 -->
+  <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-card">
+      <div class="my-result" id="my-result"></div>
+      <h2 class="disp" id="sheet-title">결과</h2>
+      <table class="res-table" id="res-table">
+        <thead><tr><th>이름</th><th>시작</th><th>결과</th></tr></thead>
+        <tbody id="res-body"></tbody>
+      </table>
+      <div class="sheet-host" id="sheet-host">
+        <button type="button" class="btn btn-main tap" id="btn-again">같은 설정으로 다시</button>
+        <button type="button" class="btn btn-sub tap" id="btn-shuffle">사다리만 새로 섞기</button>
+        <button type="button" class="btn btn-ghost tap" id="btn-lobby">대기실로</button>
+      </div>
+      <div class="sheet-wait" id="sheet-wait">방장이 다음 판을 고르고 있어요…</div>
+      <button type="button" class="btn btn-ghost tap" id="btn-close-sheet">사다리 다시 보기</button>
+    </div>
+  </div>
+
+  <!-- 확인창 -->
+  <div class="modal" id="confirm" hidden role="dialog" aria-modal="true" aria-labelledby="cf-msg">
+    <div class="modal-card">
+      <div class="cf-msg" id="cf-msg"></div>
+      <div class="cf-sub" id="cf-sub"></div>
+      <div class="cf-btns">
+        <button type="button" class="btn btn-ghost tap" id="cf-no">취소</button>
+        <button type="button" class="btn btn-main tap" id="cf-yes">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- QR 크게 -->
+  <div class="modal" id="qr-big" hidden role="dialog" aria-modal="true" aria-label="QR 크게 보기">
+    <div class="modal-card qr-card">
+      <img id="qr-big-img" alt="방 참가 QR">
+      <div class="qr-code disp" id="qr-big-code"></div>
+      <button type="button" class="btn btn-ghost tap" id="qr-close">닫기</button>
+    </div>
+  </div>
+
+  <div class="countdown disp" id="countdown" hidden aria-live="assertive"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="flash" id="flash"></div>
+  <canvas class="fx" id="fx"></canvas>
+</div>
+<script src="js/drink/qrcode.js"></script>
+<script src="js/drink/net.js"></script>
+<script src="js/drink/sfx.js"></script>
+<script src="js/drink/ladder.js"></script>
+<script src="js/drink/app.js"></script>
+</body>
+</html>

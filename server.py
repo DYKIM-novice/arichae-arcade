@@ -45,6 +45,7 @@ import cards as CG  # noqa: E402
 import olympic as OL  # noqa: E402
 import rpg as RP  # noqa: E402  /* === rpg === */ 회귀 RPG 같이 모드 진행자
 import tank as TK  # noqa: E402  /* === tank === */ 노을언덕 포격대(실시간 팀 포격전) — 메시지 접두사 tk, 방은 TK.ROOMS
+import drink as DK  # noqa: E402  /* === drink === */ 술게임관(술자리 사다리게임) — 메시지 접두사 dk, 방은 DK.ROOMS
 from cardgames import ENGINES as _CARD_ENGINES  # noqa: E402
 from partygames import ENGINES as _PARTY_ENGINES  # noqa: E402
 import aiworker  # noqa: E402
@@ -732,12 +733,13 @@ rooms: Dict[str, Room] = {}
 def new_code() -> str:
     for _ in range(1000):
         code = f"{random.randint(1000, 9999)}"
-        if code not in rooms and code not in TK.ROOMS:   # === tank === 포격전 방과도 겹치지 않게
+        if code not in rooms and code not in TK.ROOMS and code not in DK.ROOMS:   # === tank === 포격전 방과도 겹치지 않게 (=== drink === 술게임관 방도)
             return code
     raise RuntimeError("방 코드를 만들 수 없어요")
 
 
-TK.bind(clean_name=clean_name, codes_taken=lambda: rooms)   # === tank ===
+TK.bind(clean_name=clean_name, codes_taken=lambda: set(rooms) | set(DK.ROOMS))   # === tank === (+ 술게임관 방)
+DK.bind(clean_name=clean_name, codes_taken=lambda: set(rooms) | set(TK.ROOMS))   # === drink ===
 
 
 async def handle_board(room: "Room", player: "Player", msg: dict, reply, is_host: bool) -> None:
@@ -1304,6 +1306,10 @@ async def ws_session(ws: WebSocketConn) -> None:
             if isinstance(t, str) and t.startswith("tk"):
                 await TK.handle(ws, msg)
                 continue
+            # === drink === 술게임관 메시지(dk…)도 전용 모듈로
+            if isinstance(t, str) and t.startswith("dk"):
+                await DK.handle(ws, msg)
+                continue
 
             # ---------- 입장 전 ----------
             if player is None:
@@ -1405,7 +1411,7 @@ async def ws_session(ws: WebSocketConn) -> None:
                     if length in (3, 5, 10):
                         room.length = length
                         changed = True
-                if msg.get("mode") in ("arcade", "edu", "music", "board", "card", "party", "olympic", "rpg", "merge", "tank"):   # === rpg === (+merge: 머지관) (+tank: 포격전)
+                if msg.get("mode") in ("arcade", "edu", "music", "board", "card", "party", "olympic", "rpg", "merge", "tank", "drink"):   # === rpg === (+merge: 머지관) (+tank: 포격전)
                     room.mode = msg["mode"]
                     changed = True
                 if msg.get("level") in LEVELS:
@@ -1497,7 +1503,7 @@ async def ws_session(ws: WebSocketConn) -> None:
                 if room.mode == "olympic" and not room.events:
                     await reply({"t": "error", "code": "no_picks", "msg": "올림픽 종목을 하나 이상 골라주세요"})
                     continue
-                if room.mode in ("merge", "tank"):   # === tank === 포격전도 전용 페이지(static/tank.html)에서 시작 · === merge === 머지관은 폰마다 혼자 하는 페이지(static/merge.html)라 방 시작이 없어요
+                if room.mode in ("merge", "tank", "drink"):   # === drink === 술게임관도 전용 페이지(static/drink.html)   # === tank === 포격전도 전용 페이지(static/tank.html)에서 시작 · === merge === 머지관은 폰마다 혼자 하는 페이지(static/merge.html)라 방 시작이 없어요
                     continue
                 if room.mode == "rpg":   # === rpg === 같이 모험 시작
                     room.rsess = RP.make_session(room, now_ms(), OL.ATHLETE_IDS)
@@ -1639,6 +1645,7 @@ async def ws_session(ws: WebSocketConn) -> None:
     finally:
         await ws.close()
         TK.on_close(ws)   # === tank ===
+        DK.on_close(ws)   # === drink ===
         if player is not None and room is not None and player.ws is ws:
             player.ws = None
             player.connected = False
@@ -1922,7 +1929,8 @@ async def handle_http(reader: asyncio.StreamReader, writer: asyncio.StreamWriter
             versioned = "v=" in (urlsplit(target).query or "")
             # 머지관 화면·코드는 주소에 버전이 없어서, 새로 배포한 뒤 옛 파일과 새 파일이 섞이면 저장을 못 읽어요 → 매번 확인
             merge_code = not versioned and (path == "/static/merge.html" or path.startswith("/static/js/merge/") or path == "/static/css/merge.css"
-                                            or path == "/static/tank.html" or path.startswith("/static/js/tank/") or path == "/static/css/tank.css")   # === tank === 매번 확인
+                                            or path == "/static/tank.html" or path.startswith("/static/js/tank/") or path == "/static/css/tank.css"
+                                            or path == "/static/drink.html" or path.startswith("/static/js/drink/") or path == "/static/css/drink.css")   # === drink === 매번 확인   # === tank === 매번 확인
             await serve_file(writer, STATIC_DIR / path[len("/static/"):], head_only, merge_code, immutable=versioned)
         elif path == "/manifest.webmanifest":
             await serve_file(writer, STATIC_DIR / "manifest.webmanifest", head_only, True, "application/manifest+json; charset=utf-8")
