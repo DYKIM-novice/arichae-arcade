@@ -613,7 +613,9 @@ async def test_reveal_timing():
     await call(host, {"t": "dkfast"})
     check(room.rate == 2 and room.fast_pref is True, "공개 중 방장 dkfast → rate=2")
     check(abs(room.visual_el() - el0) < 1, f"배속 바꾸는 순간 경과 점프 없음 ({el0} → {room.visual_el()})")
-    check((host.last("dkstate").get("rv") or {}).get("rate") == 2 and "rateFrom" in (host.last("dkstate").get("rv") or {}), "rv.rate·rateFrom 푸시")
+    rvfast = host.last("dkstate").get("rv") or {}
+    check(rvfast.get("rate") == 2 and "rateFrom" in rvfast and "rateFromEl" in rvfast, "rv.rate·rateFrom·rateFromEl 푸시")
+    check(abs(rvfast["rateFromEl"] - el0) < 2, f"rateFromEl 은 전환 시 경과({rvfast.get('rateFromEl')} ≈ {el0})")
     check(room.results_at() < old_res and room.real_when(room.reveal_dur()) < old_end, "결과·종료 시각이 앞당겨짐")
     advance(room.results_at() - DK.now() - 80)
     check(not room.results_due(), "앞당겨진 결과 시각 직전에는 없음")

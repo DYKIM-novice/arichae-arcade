@@ -1,0 +1,214 @@
+{
+  "base": "http://127.0.0.1:8788",
+  "at": "2026-12-03T14:45:24.187Z",
+  "runs": [
+    {
+      "name": "A-fast-nopong",
+      "checks": [
+        {
+          "ok": true,
+          "label": "A 방장 빠르게 버튼 보임"
+        },
+        {
+          "ok": true,
+          "label": "A pong 이 차단됨 (5,4,4,4)"
+        },
+        {
+          "ok": true,
+          "label": "A 모든 기기 rate=2 (2,2,2,2)"
+        },
+        {
+          "ok": true,
+          "label": "A 착지(stop) 편차 1ms ≤50"
+        },
+        {
+          "ok": true,
+          "label": "A 첫 flip 편차 1ms ≤50"
+        },
+        {
+          "ok": true,
+          "label": "A 시트 편차 2ms ≤50"
+        }
+      ]
+    },
+    {
+      "name": "B-skip-midflip",
+      "checks": [
+        {
+          "ok": true,
+          "label": "B 첫 칸이 뒤집힌 뒤 건너뛰기"
+        },
+        {
+          "ok": true,
+          "label": "B 모든 기기가 건너뛰어 시트를 염"
+        },
+        {
+          "ok": true,
+          "label": "B 배너가 최종 결과 (통과 · 살았다! · 당첨 나리 | 통과 · 살았다! · 당첨 나리 | 당첨! 당첨🍺 · 당첨 나리 | 통과 · 살았다! · 당첨 나리)"
+        },
+        {
+          "ok": true,
+          "label": "B 시트 뒤 뒤집기·진동·번쩍임 없음 [{\"a\":[],\"v\":0,\"f\":0},{\"a\":[],\"v\":0,\"f\":0},{\"a\":[],\"v\":0,\"f\":0},{\"a\":[],\"v\":0,\"f\":0}]"
+        },
+        {
+          "ok": true,
+          "label": "B 시트 편차 15ms"
+        }
+      ]
+    },
+    {
+      "name": "C-fast-then-skip",
+      "checks": [
+        {
+          "ok": true,
+          "label": "C 빠르게 직후 건너뛰기가 모든 기기에 적용 [{\"n\":\"P0\",\"skip\":true,\"sheet\":true},{\"n\":\"P1\",\"skip\":true,\"sheet\":true},{\"n\":\"P2\",\"skip\":true,\"sheet\":true},{\"n\":\"P3\",\"skip\":true,\"sheet\":true}]"
+        },
+        {
+          "ok": true,
+          "label": "C 최종 배너"
+        },
+        {
+          "ok": true,
+          "label": "C 시트 편차 15ms"
+        }
+      ]
+    }
+  ],
+  "fails": [],
+  "measures": {
+    "A": {
+      "stopSpread": 1,
+      "flipSpread": 1,
+      "sheetSpread": 2,
+      "rows": [
+        {
+          "name": "P0",
+          "stop": 1796309145986,
+          "flip": 1796309146003,
+          "sheet": 1796309146871,
+          "pongDrop": 5,
+          "nFlip": 4,
+          "banner": "통과 · 살았다! · 당첨 라온",
+          "elapsed": 12949,
+          "rate": 2
+        },
+        {
+          "name": "P1",
+          "stop": 1796309145986,
+          "flip": 1796309146004,
+          "sheet": 1796309146872,
+          "pongDrop": 4,
+          "nFlip": 4,
+          "banner": "당첨! 당첨🍺 · 당첨 라온",
+          "elapsed": 12954,
+          "rate": 2
+        },
+        {
+          "name": "P2",
+          "stop": 1796309145987,
+          "flip": 1796309146003,
+          "sheet": 1796309146870,
+          "pongDrop": 4,
+          "nFlip": 4,
+          "banner": "통과 · 살았다! · 당첨 라온",
+          "elapsed": 12961,
+          "rate": 2
+        },
+        {
+          "name": "P3",
+          "stop": 1796309145987,
+          "flip": 1796309146004,
+          "sheet": 1796309146871,
+          "pongDrop": 4,
+          "nFlip": 4,
+          "banner": "통과 · 살았다! · 당첨 라온",
+          "elapsed": 12967,
+          "rate": 2
+        }
+      ]
+    },
+    "B": {
+      "rows": [
+        {
+          "name": "P0",
+          "banner": "통과 · 살았다! · 당첨 나리",
+          "skip": true,
+          "sheet": true,
+          "after": [],
+          "vibA": 0,
+          "flA": 0,
+          "sh": 1796309173289
+        },
+        {
+          "name": "P1",
+          "banner": "통과 · 살았다! · 당첨 나리",
+          "skip": true,
+          "sheet": true,
+          "after": [],
+          "vibA": 0,
+          "flA": 0,
+          "sh": 1796309173274
+        },
+        {
+          "name": "P2",
+          "banner": "당첨! 당첨🍺 · 당첨 나리",
+          "skip": true,
+          "sheet": true,
+          "after": [],
+          "vibA": 0,
+          "flA": 0,
+          "sh": 1796309173274
+        },
+        {
+          "name": "P3",
+          "banner": "통과 · 살았다! · 당첨 나리",
+          "skip": true,
+          "sheet": true,
+          "after": [],
+          "vibA": 0,
+          "flA": 0,
+          "sh": 1796309173274
+        }
+      ]
+    },
+    "C": {
+      "rows": [
+        {
+          "name": "P0",
+          "skip": true,
+          "sheet": true,
+          "sh": 1796309191007,
+          "banner": "통과 · 살았다! · 당첨 라온",
+          "elapsed": 13200
+        },
+        {
+          "name": "P1",
+          "skip": true,
+          "sheet": true,
+          "sh": 1796309190992,
+          "banner": "당첨! 당첨🍺 · 당첨 라온",
+          "elapsed": 13200
+        },
+        {
+          "name": "P2",
+          "skip": true,
+          "sheet": true,
+          "sh": 1796309190992,
+          "banner": "통과 · 살았다! · 당첨 라온",
+          "elapsed": 13200
+        },
+        {
+          "name": "P3",
+          "skip": true,
+          "sheet": true,
+          "sh": 1796309190993,
+          "banner": "통과 · 살았다! · 당첨 라온",
+          "elapsed": 13200
+        }
+      ],
+      "waitMs": 311
+    }
+  },
+  "passes": 14,
+  "failCount": 0
+}

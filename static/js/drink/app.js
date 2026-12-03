@@ -33,21 +33,25 @@
     const n = String(name || '방장').trim() || '방장';
     return /님$/.test(n) ? n : n + '님';
   }
+  function serverNow() {
+    // pong 한 번으로 잡은 오프셋이면 이후 pong 없이도 서버 벽시계를 추정
+    return Date.now() + (NET.clockOff ? NET.clockOff() : 0);
+  }
   function revealElapsed(rv) {
     if (!rv) return 0;
     if (rv.skip) return (rv.dur || Number(rv.el) || 0);
-    let raw = Number(rv.el) || 0;
-    if (typeof rv.at === 'number' && NET.clockReady && NET.clockReady()) {
-      raw = Date.now() + (NET.clockOff ? NET.clockOff() : 0) - rv.at;
-    }
-    raw += Math.min(400, NET.rtt() / 2);
-    // v3.1: 서버와 같은 배속 시계(rateFrom 이전은 1배, 이후는 rate 배 — 바뀌는 순간 점프 없음)
     const rate = Number(rv.rate) || 1;
-    if (rate > 1 && typeof rv.at === 'number' && typeof rv.rateFrom === 'number') {
-      const pre = rv.rateFrom - rv.at;
-      if (raw <= pre) return raw;
-      return pre + (raw - pre) * rate;
+    if (typeof rv.at === 'number') {
+      const wall = serverNow();
+      if (rate > 1 && typeof rv.rateFrom === 'number') {
+        // 서버가 준 전환 시각·전환 시 경과(rateFromEl) 이후만 배속. pong 으로 점프하지 않음.
+        const pre = (typeof rv.rateFromEl === 'number') ? rv.rateFromEl : (rv.rateFrom - rv.at);
+        if (wall <= rv.rateFrom) return wall - rv.at;
+        return pre + (wall - rv.rateFrom) * rate;
+      }
+      return wall - rv.at;
     }
+    let raw = Number(rv.el) || 0;
     if (rate > 1) return raw * rate;
     return raw;
   }
@@ -161,10 +165,16 @@
   });
 
   // ---------------------------------------------------------------- 공개 연출 상태 정리
-  function resetReveal() {
+  function clearFx() {
     S.fxTimers.forEach(clearTimeout);
     S.fxTimers = [];
-    S.ended = false; S.arriveAt = 0; S.arriveSkipped = false; S.pendingEnd = 0; S.flipStarted = false; S.sheetDue = false;
+    if (S.flipRaf) { cancelAnimationFrame(S.flipRaf); S.flipRaf = 0; }
+    if (S.turnT) { clearTimeout(S.turnT); S.turnT = 0; }
+  }
+  function resetReveal() {
+    clearFx();
+    S.ended = false; S.arriveAt = 0; S.arriveSkipped = false; S.pendingEnd = 0;
+    S.flipStarted = false; S.sheetDue = false; S.skipped = false; S.compressed = false;
   }
   function later(fn, ms) { S.fxTimers.push(setTimeout(fn, Math.max(0, ms))); }
 
@@ -210,9 +220,22 @@
       b.hidden = true; void b.offsetWidth; b.hidden = false;
       SFX.whoosh();
       SND.vibrate(25);
-      setTimeout(() => { b.hidden = true; }, 1000);
+      if (S.turnT) clearTimeout(S.turnT);
+      S.turnT = setTimeout(() => { b.hidden = true; S.turnT = 0; }, 1000);
     },
     onEnd: (skipped) => revealEnd(skipped),
+    elapsed: () => {
+      const rv = (S.room && S.room.rv) ? S.room.rv : S.rv;
+      return revealElapsed(rv);
+    },
+    flipElapsed: () => {
+      if (S.skipped) return 1e9;
+      if (!S.flipStarted) return -1e9;
+      if (S.compressed) return performance.now() - (S.flipStartedAt || performance.now());
+      const rv = curRv();
+      if (!rv) return -1e9;
+      return revealElapsed(rv) - arriveMs(rv);
+    },
   });
   const COLORS = window.DrinkLadder.COLORS;
   function renderPageNav(p) {
@@ -695,8 +718,10 @@
   const SHEET_AFTER_LAST = 700;   // 마지막 칸이 뒤집힌 뒤 결과 표까지
   const FLIP_VIS_MS = 180;        // 바닥 칸이 납작했다가 펴지는 시간(ladder.js 와 같음)
   function applySkip(rv, key) {
-    // 방장이 건너뛰기: 모든 기기가 같은 메시지(rv.skip)를 받아 결과 표를 바로 염
-    if (S.sheetDue && S.ended && S.revealKey === key) return;
+    // 방장이 건너뛰기: 예약된 뒤집기 타이머·소리를 모두 끊고 배너를 최종 결과로
+    if (S.skipped && S.sheetDue && S.revealKey === key) return;
+    clearFx();
+    S.skipped = true;
     S.revealKey = key;
     S.ended = true;
     S.pendingEnd = 0;
@@ -708,9 +733,10 @@
     S.rv = rv;
     if (S.room) S.room.rv = Object.assign({}, S.room.rv || {}, rv);
     SFX.stop();
-    ladder.startReveal(rv, (rv.arrive || 1e9));
+    try { ladder.stopReveal(); } catch (e) { /* 없음 */ }
+    ladder.setPage(1, false);
     ladder.showBottom(rv.bottom, rv.win, true, 0, 1);
-    setResultStatus(rv);
+    setResultStatus(rv);   // onlyMine 아님 · '나머지 칸을 여는 중' 없음
     SND.setScene('result');
     SFX.cheer();
     if ($('#sheet').hidden) openSheet();
@@ -781,49 +807,76 @@
     const tot = tot0 * scale;
     const lastAt = ladder.slotFlipAt(rv.win, n - 1, scale);
     const sheetAt = Math.max(tot + 80, lastAt + Math.max(280, SHEET_AFTER_LAST * scale));
-    const fxOn = true;   // 압축 연출에도 소리·번쩍임·진동을 냄(내 칸이 뒤집힌 뒤에만 내 결과)
     const mineRes = rv.res.find((r) => r.id === S.pid);
     ladder.showBottom(rv.bottom, rv.win, false, off, scale);
     setNeutralStatus(S.compressed ? ' 짧게 다시 보여 드려요' : ' 칸을 한 칸씩 열어요');
+    const fired = new Array(n).fill(false);
     let firstWin = true;
-    for (let i = 0; i < n; i++) {
-      const at = ladder.slotFlipAt(rv.win, i, scale) - off;
-      if (at < -40) { if (rv.win[i]) firstWin = false; continue; }   // 이미 지난 칸(중간 합류)은 효과 없이
-      const isFirstWin = rv.win[i] && firstWin;
-      if (rv.win[i]) firstWin = false;
+    function fireCell(i, isFirstWin) {
+      if (S.revealKey !== key || S.skipped) return;
+      SFX.flip();
+      const mine = mineRes && mineRes.e === i;
+      if (rv.win[i]) {
+        const p = ladder.cellCenter(1, i);
+        burst(p.x, p.y, mine ? ['#ff8a3d', '#ffd43b', '#fff', '#ff6b6b'] : ['#ff8a3d', '#ffd43b', '#fff'], mine ? 90 : 36, mine ? 1.4 : 0.9);
+        SFX.alarm();
+      }
       later(() => {
-        if (S.revealKey !== key || !fxOn) return;
-        SFX.flip();
-        const mine = mineRes && mineRes.e === i;
-        if (rv.win[i]) {
-          // 당첨 칸: 그 칸 번쩍임(캔버스) · 파티클 · 짧은 경고음 — 칸마다 720ms 멈춤(압축 시 비율만큼)
-          const p = ladder.cellCenter(1, i);
-          burst(p.x, p.y, mine ? ['#ff8a3d', '#ffd43b', '#fff', '#ff6b6b'] : ['#ff8a3d', '#ffd43b', '#fff'], mine ? 90 : 36, mine ? 1.4 : 0.9);
-          SFX.alarm();
+        if (S.revealKey !== key || S.skipped) return;
+        if (mine) {
+          setResultStatus(rv, true);
+          if (mineRes.w) { flash(true); SND.vibrate([200, 80, 200, 80, 400]); }
+          else { flash(false); SND.vibrate(60); SFX.fanfare(); }
+        } else if (!mineRes && isFirstWin) {
+          flash(true); SND.vibrate([80, 60, 80]);
         }
-        // 배너는 뒤집기 애니메이션(180ms)이 끝난 뒤에만 바꿈(진동·팡파르도 같음)
-        later(() => {
-          if (S.revealKey !== key) return;
-          if (mine) {
-            setResultStatus(rv, true);
-            if (mineRes.w) { flash(true); SND.vibrate([200, 80, 200, 80, 400]); }
-            else { flash(false); SND.vibrate(60); SFX.fanfare(); }
-          } else if (!mineRes && isFirstWin) {
-            flash(true); SND.vibrate([80, 60, 80]);   // 구경꾼: 첫 당첨 칸이 열린 뒤
-          }
-        }, 180);
-      }, at);
+      }, FLIP_VIS_MS);
     }
-    later(() => {
-      if (S.revealKey !== key) return;
+    function openFlipSheet() {
+      if (S.revealKey !== key || S.sheetDue) return;
       S.sheetDue = true;
+      if (S.skipped) return;
       setResultStatus(rv);
       if (S.room && S.room.phase === 'reveal') {
         SND.setScene('result');
-        if (fxOn) SFX.cheer();
+        SFX.cheer();
         if ($('#sheet').hidden && $('#btn-show-result').hidden) openSheet();
       }
-    }, sheetAt - off);
+    }
+    function flipNow() {
+      if (S.compressed) return performance.now() - S.flipStartedAt;
+      return revealElapsed(rv) - arriveMs(rv);
+    }
+    // 중간 합류: 이미 열린 칸은 표시만, 내 칸이 이미 180ms 지났으면 배너만 맞춤
+    const nowV = flipNow();
+    for (let i = 0; i < n; i++) {
+      const at = ladder.slotFlipAt(rv.win, i, scale);
+      if (nowV >= at + FLIP_VIS_MS + 40) {
+        fired[i] = true;
+        if (rv.win[i] && firstWin) firstWin = false;
+        if (mineRes && mineRes.e === i) setResultStatus(rv, true);
+      } else if (nowV >= at + 40) {
+        fired[i] = true;
+        if (rv.win[i] && firstWin) firstWin = false;
+        if (mineRes && mineRes.e === i) later(() => { if (!S.skipped && S.revealKey === key) { setResultStatus(rv, true); } }, Math.max(0, at + FLIP_VIS_MS - nowV));
+      }
+    }
+    function tickFlip() {
+      S.flipRaf = 0;
+      if (S.revealKey !== key || S.skipped || S.sheetDue) return;
+      const v = flipNow();
+      for (let i = 0; i < n; i++) {
+        const at = ladder.slotFlipAt(rv.win, i, scale);
+        if (fired[i] || v < at) continue;
+        const isFirstWin = rv.win[i] && firstWin;
+        if (rv.win[i]) firstWin = false;
+        fired[i] = true;
+        fireCell(i, isFirstWin);
+      }
+      if (v >= sheetAt) { openFlipSheet(); return; }
+      S.flipRaf = requestAnimationFrame(tickFlip);
+    }
+    S.flipRaf = requestAnimationFrame(tickFlip);
   }
 
   function renderSheet() {
@@ -891,10 +944,7 @@
 
   // ---------------------------------------------------------------- 서버 메시지
   NET.on('pong', () => {
-    const st = S.room;
-    if (st && st.phase === 'reveal' && st.rv && !S.ended && S.revealKey === String(st.round)) {
-      ladder.startReveal(S.rv || st.rv, revealElapsed(st.rv));
-    }
+    // 배속 시계는 서버 벽시계 오프셋으로 매 프레임 계산. pong 으로 사다리를 다시 시작하지 않음.
   });
   document.addEventListener('visibilitychange', () => {
     const st = S.room;
@@ -967,9 +1017,9 @@
   function askSkip() {
     const st = S.room;
     if (!isHost()) { toast('방장만 건너뛸 수 있어요', 1600); return; }
-    if (!st || st.phase !== 'reveal' || S.sheetDue || (st.rv && st.rv.skip)) return;
-    if (Date.now() - hostBusy < 400) return;
-    hostBusy = Date.now();
+    if (!st || st.phase !== 'reveal' || S.sheetDue || (st.rv && st.rv.skip) || S.skipped) return;
+    if (Date.now() - (S.skipBusy || 0) < 400) return;
+    S.skipBusy = Date.now();
     SFX.tap();
     NET.send({ t: 'dkskip', g: GAME });
   }
@@ -1010,7 +1060,9 @@
       return { ended: S.ended, pendingEnd: !!S.pendingEnd, flipStarted: S.flipStarted, flipStartedAt: S.flipStartedAt || 0, sheetDue: S.sheetDue, arriveAt: S.arriveAt,
         compressed: !!S.compressed, flipScale: S.flipScale || 1,
         phase: S.room && S.room.phase, round: S.room && S.room.round, hasRes: !!(rv && rv.res), flip: rv ? rv.flip : 0, arrive: rv ? rv.arrive : 0,
-        rate: rv ? (rv.rate || 1) : 1, skip: !!(rv && rv.skip), canFast: !!(S.room && S.room.canFast),
+        rate: rv ? (rv.rate || 1) : 1, skip: !!(rv && rv.skip), skipped: !!S.skipped,
+        canFast: !!(S.room && S.room.canFast), elapsed: rv ? revealElapsed(rv) : 0,
+        rateFromEl: rv ? rv.rateFromEl : null, rateFrom: rv ? rv.rateFrom : null,
         mine: rv && rv.res ? (rv.res.find((r) => r.id === S.pid) || null) : null, win: rv && rv.win ? rv.win : null,
         banner: (($('#g-status') && $('#g-status').textContent) || '').replace(/\s+/g, ' ').trim(), spoil: $('#g-status') && $('#g-status').dataset.spoil === '1' };
     },

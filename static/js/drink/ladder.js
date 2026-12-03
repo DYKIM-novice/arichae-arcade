@@ -113,9 +113,25 @@
       loop();
     }
     // 큰 글씨부터: 한 줄에 들어가면 한 줄, 아니면 같은 크기로 maxLines 줄까지 접기 → 안 되면 한 단계 작게
-    function fitText(txt, maxW, maxLines, big, small) {
-      small = Math.max(14, small || 14);   // v3.1: 번호·이름·라벨·N번째 모두 14px 이상(안 되면 줄바꿈·말줄임)
+    function ellipsisEnds(txt, maxW) {
+      // 앞뒤 보존 말줄임('손님하윤아' vs '손님하윤이' → '손님…윤아' / '손님…윤이')
       const chars = Array.from(txt);
+      if (!chars.length) return '';
+      if (g.measureText(txt).width <= maxW) return txt;
+      if (g.measureText('…').width > maxW) return '…';
+      let best = '…';
+      for (let a = 0; a <= chars.length; a++) {
+        for (let b = 0; a + b < chars.length; b++) {
+          const s = chars.slice(0, a).join('') + '…' + chars.slice(chars.length - b).join('');
+          if (g.measureText(s).width <= maxW) best = s;
+        }
+      }
+      return best;
+    }
+    function fitText(txt, maxW, maxLines, big, small) {
+      small = Math.max(14, small || 14);   // 번호·이름·라벨·N번째 모두 14px 이상
+      const chars = Array.from(txt);
+      let skinny = null;
       for (let fs = big; fs >= small; fs--) {
         g.font = `${fs}px ${FONT}`;
         if (g.measureText(txt).width <= maxW) return { lines: [txt], fs };
@@ -126,18 +142,28 @@
         }
         if (cur) lines.push(cur);
         if (lines.length <= maxLines) {
-          // 고르게 나누기('손님하/나' → '손님/하나')
           const per = Math.ceil(chars.length / lines.length);
           const even = [];
           for (let k = 0; k < chars.length; k += per) even.push(chars.slice(k, k + per).join(''));
-          if (even.length === lines.length && even.every((ln) => g.measureText(ln).width <= maxW)) return { lines: even, fs };
-          return { lines, fs };
+          const use = (even.length === lines.length && even.every((ln) => g.measureText(ln).width <= maxW)) ? even : lines;
+          // 한 글자씩 세로로 쪼개지면 앞뒤 말줄임이 더 잘 구분됨
+          if (use.some((ln) => ln.length === 1) && chars.length > maxLines) {
+            skinny = { fs, use };
+            continue;
+          }
+          return { lines: use, fs };
         }
       }
       g.font = `${small}px ${FONT}`;
-      let cut = '';
-      for (const ch of chars) { if (g.measureText(cut + ch + '…').width > maxW) break; cut += ch; }
-      return { lines: [cut + '…'], fs: small };
+      // 여러 줄로 한 글자씩 쌓느니, 줄 수를 줄여 앞뒤를 남김
+      const lines = [];
+      const budget = Math.max(1, maxLines);
+      if (budget === 1) return { lines: [ellipsisEnds(txt, maxW)], fs: small };
+      const mid = Math.ceil(chars.length / 2);
+      const top = ellipsisEnds(chars.slice(0, mid).join(''), maxW);
+      const bot = ellipsisEnds(chars.slice(mid).join(''), maxW);
+      if (top && bot && top !== '…') return { lines: [top, bot], fs: small };
+      return { lines: [ellipsisEnds(txt, maxW)], fs: small };
     }
     function rr(x, y, w, h, r) {
       g.beginPath();
@@ -290,10 +316,11 @@
         const mid = colX(sl[i]);
         const sw = W / colN();
         const w = Math.min(cw, sw) - pad * 2, x = mid - w / 2, h = G.foot - 6, y = H - h - 4;
-        const shown = showBottom && bottom && now >= flipAt + slotFlip(i);
+        const age0 = (hooks.flipElapsed ? hooks.flipElapsed() : (now - flipAt)) - slotFlip(i);
+        const shown = showBottom && bottom && age0 >= 0;
         const isWin = shown && win && win[i];
         // 뒤집히는 순간: 세로로 납작했다가 펴짐(카드 뒤집기) · 당첨 칸은 하얗게 번쩍했다가 주황 (화면 흔들림 없음)
-        const age = shown ? now - (flipAt + slotFlip(i)) : 1e9;
+        const age = shown ? age0 : 1e9;
         g.save();
         if (age < 180) {
           const k = 0.15 + 0.85 * (age / 180);
@@ -313,7 +340,7 @@
           g.fillText('?', x + w / 2, y + h / 2 + 1);
         } else {
           g.fillStyle = isWin ? '#2a1400' : '#cfe8d6';
-          const t = fitText(bottom[i], w - 4, 3, D.n > 9 ? 14 : 16, 14);
+          const t = fitText(bottom[i], w - 4, D.n > 9 ? 2 : 3, D.n > 9 ? 14 : 16, 14);
           g.font = `${t.fs}px ${FONT}`;
           const lh = t.fs + 1;
           t.lines.forEach((ln, j) => g.fillText(ln, x + w / 2, y + h / 2 + (j - (t.lines.length - 1) / 2) * lh));
@@ -476,11 +503,13 @@
         drawChar(q.x, q.y, r, col, pl, t, pose);
         g.shadowBlur = 0;
         if (mine) {
-          const top = q.y + (pose.bounceY || 0) - r * (pose.breath || 1) * (pose.squash || 1) - 4;
+          // 위가 아니라 옆에 써서 시작 칸의 'N번째'와 안 겹치게
+          const sideX = q.x + r * (pose.breath || 1) + 10;
+          const sideY = q.y + (pose.bounceY || 0);
           g.fillStyle = '#fff';
           g.font = `14px ${FONT}`;
-          g.textAlign = 'center'; g.textBaseline = 'bottom';
-          g.fillText('나', q.x, top);
+          g.textAlign = 'left'; g.textBaseline = 'middle';
+          g.fillText('나', sideX, sideY);
         }
       }
       g.restore();
@@ -511,7 +540,8 @@
       }
       let st = null;
       if (rv && !rv.ended) {
-        st = revealU(tnow - rv.start);
+        const el = (hooks.elapsed ? hooks.elapsed() : (tnow - (rv.start || tnow)));
+        st = revealU(el);
         pv = st.pv;
         if (st.stage === 'turn' && !rv.turnShown) { rv.turnShown = true; if (hooks.onTurn) hooks.onTurn(); }
         if (st.stage !== 'end') {
@@ -664,15 +694,22 @@
       flipTotal: (w, sc) => flipTotalW(w, w ? w.length : (D ? D.n : 0), sc),
       flipScale: () => flipScale,
       startReveal(data, elMs) {
-        rv = { data, start: performance.now() - elMs, ended: false, lastSeg: -1, tickPage: -1, turnShown: elMs > data.page };
+        const el = (hooks.elapsed ? hooks.elapsed() : elMs);
         const arrive = (data && data.arrive) || (2 * data.page + data.turn);
-        if (elMs >= arrive) {
+        if (rv && !rv.ended) {
+          // 배속·경과만 바뀌면 로컬 start 를 다시 잡지 않음(공유 시계를 그대로 씀)
+          rv.data = data;
+          redraw();
+          return;
+        }
+        rv = { data, start: performance.now() - el, ended: false, lastSeg: -1, tickPage: -1, turnShown: el > data.page };
+        if (el >= arrive) {
           rv.ended = true;
           page = 1; pv = 1;
           if (hooks.onPage) hooks.onPage(1);
           if (hooks.onEnd) hooks.onEnd(true);
         } else {
-          const s = revealU(elMs);
+          const s = revealU(el);
           page = s.page; pv = s.pv;
           if (hooks.onPage) hooks.onPage(page);
         }

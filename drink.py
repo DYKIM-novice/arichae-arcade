@@ -632,6 +632,8 @@ class DRoom:
                   "rate": int(getattr(self, "rate", 1) or 1)}
             if getattr(self, "rate_from_wall", None) is not None and rv["rate"] > 1:
                 rv["rateFrom"] = int(self.rate_from_wall)
+                # 전환 순간의 연출 경과(점프 없음). 클라는 서버 벽시계 오프셋으로 이후 경과를 계산(pong 불필요).
+                rv["rateFromEl"] = int(round(self.rate_from - self.reveal_at))
             if getattr(self, "skipped", False):
                 rv["skip"] = 1
                 rv["el"] = int(self.visual_el(t))
