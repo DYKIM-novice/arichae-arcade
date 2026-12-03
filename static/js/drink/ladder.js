@@ -1,20 +1,15 @@
 /* 아리채 오락실 · 술게임관 사다리 그리기·애니메이션 (canvas 하나)
    - 페이지 2장: 1페이지 맨 위 = 시작 칸(번호·고른 사람), 2페이지 맨 아래 = 결과 칸('?'로 가림 → 공개)
    - 연습선 끔: 좌우로 쓸어 페이지 넘김 · 켬: 손가락으로 길 그리기(내 화면에만, 서버로 안 보냄)
-   - 공개: 모든 구슬이 같은 박자로 한 줄씩 내려감(천천히 → 점점 빨라짐 → 마지막에 뚝)
+   - v2: 가로줄은 서버가 정한 불규칙 높이 lad[p] = [{i, y}] (y 0=페이지 위, 1=아래) 그대로 그림 — 격자 없음
+   - 공개: 모든 구슬이 같은 시간에 페이지를 내려감(천천히 → 점점 빨라짐 → 마지막에 뚝) · 길이에 맞춰 각자 속도
      1페이지 끝 → '2페이지로!' 넘김 → 2페이지. 경과 시간(el)만큼 건너뛰어 합류 가능.
    - 화면 흔들림(translate)은 쓰지 않아요 */
 (function () {
   'use strict';
   const COLORS = ['#ff6b6b', '#ffa94d', '#ffe066', '#8ce99a', '#20c997', '#4dabf7', '#91a7ff', '#da77f2', '#f783ac', '#e9ecef', '#d8a878', '#66d9e8'];
   const FONT = '"Jua", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
-  const H2 = 0.2;   // 가로줄 건너는 데 쓰는 줄 시간(앞뒤 0.2)
 
-  function hash(a, b, c) {
-    let h = (a * 73856093) ^ (b * 19349663) ^ (c * 83492791);
-    h = (h ^ (h >>> 13)) * 1274126177;
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  }
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (x) => x * x * (3 - 2 * x);
   const e1 = (x) => Math.pow(clamp(x, 0, 1), 1.7);                 // 1페이지: 천천히 시작해 빨라짐
@@ -42,52 +37,60 @@
 
     // ---------------- 기하
     function geo(p) {
-      const head = p === 0 ? clamp(Math.round(H * 0.13), 50, 66) : 22;
-      const foot = p === 1 ? clamp(Math.round(H * 0.13), 50, 66) : 22;
+      const big = D && D.n > 9;
+      const head = p === 0 ? clamp(Math.round(H * 0.15), big ? 64 : 58, 78) : 20;
+      const foot = p === 1 ? clamp(Math.round(H * 0.12), 50, 64) : 20;
       const top = head + 6, bot = H - foot - 6;
-      const rows = D ? D.pages[p].length : 12;
-      return { head, foot, top, bot, rowH: (bot - top) / rows, rows };
+      return { head, foot, top, bot, bodyH: bot - top };
     }
     const colX = (i) => W * (i + 0.5) / D.n;
-    function rungFrac(p, k, i) { return 0.5 + (hash(p + 1, k + 1, i + 1) - 0.5) * 0.44; }
+    const yPx = (G, y) => G.top + y * G.bodyH;
+    const sorted = (rungs) => rungs.slice().sort((a, b) => a.y - b.y);
 
     function buildPaths() {
       paths = {};
       if (!D) return;
+      D.sorted = D.pages.map(sorted);
       for (const pl of D.players) {
         if (pl.pk == null) continue;
         paths[pl.id] = trace(pl.pk);
       }
     }
+    // 길: 페이지마다 꺾은선(열 번호·정규화 높이) + 가중 길이(가로는 0.55/n 로 짧게 쳐서 세로 흐름이 보이게)
     function trace(start) {
-      const segs = [];
+      const HX = 0.55 / D.n;
       let c = start;
-      D.pages.forEach((rows, p) => {
-        rows.forEach((row, k) => {
-          let c1 = c, fr = null;
-          if (row.indexOf(c) >= 0) { c1 = c + 1; fr = rungFrac(p, k, c); } else if (row.indexOf(c - 1) >= 0) { c1 = c - 1; fr = rungFrac(p, k, c - 1); }
-          segs.push({ p, k, c0: c, c1, fr });
+      const pages = D.sorted.map((rungs) => {
+        const pts = [{ c, y: 0 }];
+        const cross = [];
+        for (const r of rungs) {
+          let c1 = c;
+          if (r.i === c) c1 = c + 1; else if (r.i === c - 1) c1 = c - 1; else continue;
+          pts.push({ c, y: r.y });
+          pts.push({ c: c1, y: r.y, h: 1 });
           c = c1;
-        });
+        }
+        pts.push({ c, y: 1 });
+        const cum = [0];
+        for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + (pts[k].h ? HX : pts[k].y - pts[k - 1].y));
+        const L = cum[cum.length - 1];
+        for (let k = 1; k < pts.length; k++) if (pts[k].h) cross.push(cum[k - 1] / L);
+        return { pts, cum, L, cross };
       });
-      return { segs, end: c, start };
+      return { pages, end: c, start };
     }
-    function totalRows() { return D.pages[0].length + D.pages[1].length; }
-    function pos(path, u) {
-      const segs = path.segs;
-      let gi = Math.floor(u);
-      let f = u - gi;
-      if (gi >= segs.length) { gi = segs.length - 1; f = 1; }
-      if (gi < 0) { gi = 0; f = 0; }
-      const s = segs[gi];
-      const G = geo(s.p);
-      let x = colX(s.c0), yf = f;
-      if (s.fr != null) {
-        const a = s.fr - H2, b = s.fr + H2;
-        if (f < a) yf = s.fr * (f / a);
-        else if (f < b) { yf = s.fr; x = colX(s.c0) + (colX(s.c1) - colX(s.c0)) * smooth((f - a) / (b - a)); } else { yf = s.fr + (1 - s.fr) * ((f - b) / (1 - b)); x = colX(s.c1); }
-      }
-      return { p: s.p, x, y: G.top + (s.k + yf) * G.rowH, gi, f, s };
+    // s: 0~1 (그 페이지 안 진행) → 화면 좌표
+    function posAt(path, p, s) {
+      const P = path.pages[p], G = geo(p);
+      const d = clamp(s, 0, 1) * P.L;
+      let k = 1;
+      while (k < P.pts.length - 1 && P.cum[k] < d) k++;
+      const a = P.pts[k - 1], b = P.pts[k];
+      const seg = P.cum[k] - P.cum[k - 1];
+      let f = seg > 0 ? clamp((d - P.cum[k - 1]) / seg, 0, 1) : 1;
+      if (b.h) f = smooth(f);
+      const ca = a.c + (b.c - a.c) * f, y = a.y + (b.y - a.y) * f;
+      return { x: W * (ca + 0.5) / D.n, y: yPx(G, y), k };
     }
 
     // ---------------- 그리기
@@ -103,22 +106,26 @@
       dirty = true;
       loop();
     }
+    // 큰 글씨부터: 한 줄에 들어가면 한 줄, 아니면 같은 크기로 maxLines 줄까지 접기 → 안 되면 한 단계 작게
     function fitText(txt, maxW, maxLines, big, small) {
-      for (let fs = big; fs >= small; fs--) {
-        g.font = `${fs}px ${FONT}`;
-        if (g.measureText(txt).width <= maxW) return { lines: [txt], fs };
-      }
-      // 여러 줄로
       const chars = Array.from(txt);
       for (let fs = big; fs >= small; fs--) {
         g.font = `${fs}px ${FONT}`;
+        if (g.measureText(txt).width <= maxW) return { lines: [txt], fs };
         const lines = [];
         let cur = '';
         for (const ch of chars) {
           if (g.measureText(cur + ch).width > maxW && cur) { lines.push(cur); cur = ch; } else cur += ch;
         }
         if (cur) lines.push(cur);
-        if (lines.length <= maxLines) return { lines, fs };
+        if (lines.length <= maxLines) {
+          // 고르게 나누기('손님하/나' → '손님/하나')
+          const per = Math.ceil(chars.length / lines.length);
+          const even = [];
+          for (let k = 0; k < chars.length; k += per) even.push(chars.slice(k, k + per).join(''));
+          if (even.length === lines.length && even.every((ln) => g.measureText(ln).width <= maxW)) return { lines: even, fs };
+          return { lines, fs };
+        }
       }
       g.font = `${small}px ${FONT}`;
       let cut = '';
@@ -150,18 +157,16 @@
       }
       // 가로줄
       g.strokeStyle = '#a99cbc';
-      D.pages[p].forEach((row, k) => {
-        row.forEach((i) => {
-          const y = G.top + (k + rungFrac(p, k, i)) * G.rowH;
-          g.beginPath(); g.moveTo(colX(i), y); g.lineTo(colX(i + 1), y); g.stroke();
-        });
-      });
+      for (const r of D.pages[p]) {
+        const y = yPx(G, r.y);
+        g.beginPath(); g.moveTo(colX(r.i), y); g.lineTo(colX(r.i + 1), y); g.stroke();
+      }
       // 공개 뒤: 모든 사람 길(흐리게) · 내 길 진하게
       if (rv && rv.ended) {
         for (const pl of D.players) {
           const path = paths[pl.id];
           if (!path) continue;
-          drawTrail(path, 0, totalRows(), p, COLORS[pl.c % 12], pl.id === D.me ? 0.95 : 0.4, pl.id === D.me ? 5 : 3);
+          drawTrail(path, p, 0, 1, COLORS[pl.c % 12], pl.id === D.me ? 0.95 : 0.4, pl.id === D.me ? 5 : 3);
         }
       }
       // 연습선
@@ -213,16 +218,22 @@
           g.stroke();
         }
         const ink = pl ? '#1a1520' : '#f1ece4';
+        const big = D.n > 9;
         g.fillStyle = ink;
         g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.font = `${D.n > 9 ? 14 : 17}px ${FONT}`;
-        g.fillText(String(i + 1), x + w / 2, y + 12);
+        g.font = `${big ? 12 : D.n > 6 ? 15 : 17}px ${FONT}`;
+        g.fillText(String(i + 1), x + w / 2, y + (big ? 8 : 11));
         if (pl) {
-          const t = fitText(pl.n, w - 4, 1, D.n > 9 ? 12 : 15, 8);
+          // 닉네임은 2줄까지 접어 씀(12열에서도 8자 한글이 보이게) · 그래도 안 되면 3줄
+          const nameTop = y + (big ? 16 : 22), nameBot = y + h - (big ? 10 : 14);
+          let t = fitText(pl.n, w - 2, 2, big ? 11 : 15, 7);
+          if (t.lines[t.lines.length - 1].endsWith('…')) t = fitText(pl.n, w - 2, 3, 9, 6);
           g.font = `${t.fs}px ${FONT}`;
-          g.fillText(t.lines[0], x + w / 2, y + h / 2 + 3);
-          g.font = `${D.n > 9 ? 9 : 11}px ${FONT}`;
-          g.fillText((pl.rnd ? '🎲' : '') + pl.po + (D.n > 9 ? '' : '번째'), x + w / 2, y + h - 8);
+          const lh = t.fs + 1;
+          const cy = (nameTop + nameBot) / 2;
+          t.lines.forEach((ln, j) => g.fillText(ln, x + w / 2, cy + (j - (t.lines.length - 1) / 2) * lh));
+          g.font = `${big ? 9 : 11}px ${FONT}`;
+          g.fillText((pl.rnd ? '🎲' : '') + pl.po + (big ? '' : '번째'), x + w / 2, y + h - (big ? 5 : 7));
         } else {
           g.font = `${D.n > 9 ? 11 : 13}px ${FONT}`;
           g.fillStyle = 'rgba(241,236,228,.55)';
@@ -257,36 +268,40 @@
         }
       }
     }
-    function drawTrail(path, u0, u1, p, color, alpha, width) {
+    function drawTrail(path, p, s0, s1, color, alpha, width) {
+      if (s1 <= s0) return;
+      const P = path.pages[p];
       g.save();
       g.globalAlpha = alpha;
       g.strokeStyle = color;
       g.lineWidth = width;
       g.lineJoin = 'round'; g.lineCap = 'round';
       g.beginPath();
-      let started = false;
-      const step = 0.04;
-      for (let u = u0; u <= u1 + 1e-9; u += step) {
-        const q = pos(path, Math.min(u, u1 - 1e-6));
-        if (q.p !== p) { if (started) break; continue; }
-        if (!started) { g.moveTo(q.x, q.y); started = true; } else g.lineTo(q.x, q.y);
+      const q0 = posAt(path, p, s0);
+      g.moveTo(q0.x, q0.y);
+      const d0 = s0 * P.L, d1 = s1 * P.L;
+      for (let k = 1; k < P.pts.length - 1; k++) {
+        if (P.cum[k] <= d0) continue;
+        if (P.cum[k] >= d1) break;
+        const q = posAt(path, p, P.cum[k] / P.L);
+        g.lineTo(q.x, q.y);
       }
+      const q1 = posAt(path, p, s1);
+      g.lineTo(q1.x, q1.y);
       g.stroke();
       g.restore();
     }
-    function drawMarbles(u, pageNow, ox) {
+    function drawMarbles(sp, pageNow, ox) {
       g.save();
       g.translate(ox, 0);
       const t = performance.now();
       const list = D.players.filter((pl) => paths[pl.id]).sort((a, b) => (a.id === D.me) - (b.id === D.me));
       for (const pl of list) {
         const path = paths[pl.id];
-        const q = pos(path, u);
-        if (q.p !== pageNow) continue;
+        const q = posAt(path, pageNow, sp);
         const mine = pl.id === D.me;
         const col = COLORS[pl.c % 12];
-        const startU = pageNow === 0 ? 0 : D.pages[0].length;
-        drawTrail(path, Math.max(startU, u - 1.6), u, pageNow, col, mine ? 0.85 : 0.55, mine ? 6 : 3);
+        drawTrail(path, pageNow, mine ? 0 : Math.max(0, sp - 0.3), sp, col, mine ? 0.85 : 0.55, mine ? 6 : 3);
         const r = mine ? 10 + Math.sin(t / 120) * 1.5 : 5.5;
         if (mine) {
           g.shadowColor = col; g.shadowBlur = 18;
@@ -308,17 +323,17 @@
     }
 
     // ---------------- 공개 진행
+    // 경과 ms → {page, sp(그 페이지 안 진행 0~1), pv, stage, v(속도)}
     function revealU(s) {
       const P = rv.data.page, T = rv.data.turn;
-      const R0 = D.pages[0].length, R1 = D.pages[1].length;
-      if (s < 0) return { u: 0, page: 0, pv: 0, stage: 'lead' };
-      if (s < P) return { u: R0 * e1(s / P) * 0.999999, page: 0, pv: 0, stage: 'p1', v: e1((s + 16) / P) - e1(s / P) };
-      if (s < P + T) return { u: R0 - 1e-6, page: 0, pv: smooth((s - P) / T), stage: 'turn' };
+      if (s < 0) return { sp: 0, page: 0, pv: 0, stage: 'lead' };
+      if (s < P) return { sp: e1(s / P), page: 0, pv: 0, stage: 'p1', v: e1((s + 16) / P) - e1(s / P) };
+      if (s < P + T) return { sp: 1, page: 0, pv: smooth((s - P) / T), stage: 'turn' };
       if (s < 2 * P + T) {
         const x = (s - P - T) / P;
-        return { u: R0 + R1 * e2(x), page: 1, pv: 1, stage: 'p2', v: e2(x + 16 / P) - e2(x) };
+        return { sp: e2(x), page: 1, pv: 1, stage: 'p2', v: e2(x + 16 / P) - e2(x) };
       }
-      return { u: R0 + R1, page: 1, pv: 1, stage: 'end' };
+      return { sp: 1, page: 1, pv: 1, stage: 'end' };
     }
 
     function frame() {
@@ -339,11 +354,12 @@
           // 내 구슬이 가로줄을 건널 때 틱
           const me = D.me && paths[D.me] ? paths[D.me] : paths[Object.keys(paths)[0]];
           if (me && (st.stage === 'p1' || st.stage === 'p2')) {
-            const q = pos(me, st.u);
-            if (q.s.fr != null && q.f >= q.s.fr - H2 && rv.lastSeg !== q.gi) {
-              rv.lastSeg = q.gi;
-              if (hooks.onTick) hooks.onTick(clamp((st.v || 0) * 40, 0, 1));
-            }
+            const cr = me.pages[st.page].cross;
+            const key = st.page * 1000;
+            if (rv.tickPage !== st.page) { rv.tickPage = st.page; rv.lastSeg = key - 1; while (rv.lastSeg + 1 - key < cr.length && cr[rv.lastSeg + 1 - key] < st.sp - 0.02) rv.lastSeg++; }
+            let n = 0;
+            while (rv.lastSeg + 1 - key < cr.length && cr[rv.lastSeg + 1 - key] <= st.sp) { rv.lastSeg++; n++; }
+            if (n && hooks.onTick) hooks.onTick(clamp((st.v || 0) * 40, 0, 1));
           }
           again = true;
         } else {
@@ -361,10 +377,7 @@
           const off = -pv * W;
           if (pv < 0.999) drawPage(0, off);
           if (pv > 0.001) drawPage(1, off + W);
-          if (rv && !rv.ended && st) {
-            const pg = pos(paths[Object.keys(paths)[0]] || trace(0), st.u).p;
-            drawMarbles(st.u, pg, pg === 0 ? off : off + W);
-          }
+          if (rv && !rv.ended && st) drawMarbles(st.sp, st.page, st.page === 0 ? off : off + W);
         }
         dirty = false;
       }
@@ -462,7 +475,7 @@
       hideBottom() { showBottom = false; bottom = null; win = null; redraw(); },
       showBottom(b, w, instant) { bottom = b; win = w; showBottom = true; flipAt = instant ? -1e9 : performance.now(); redraw(); },
       startReveal(data, elMs) {
-        rv = { data, start: performance.now() - elMs, ended: false, lastSeg: -1, turnShown: elMs > data.page };
+        rv = { data, start: performance.now() - elMs, ended: false, lastSeg: -1, tickPage: -1, turnShown: elMs > data.page };
         if (elMs >= 2 * data.page + data.turn) {
           rv.ended = true;
           page = 1; pv = 1;

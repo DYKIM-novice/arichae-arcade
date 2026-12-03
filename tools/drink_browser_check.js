@@ -4,6 +4,8 @@
    - 손님 폰이 받은 웹소켓 프레임을 모두 모아 공개 전에는 라벨 배치·결과(rv/bottom/res)가 없는지
    - 고르는 중 새로고침 → 원래 자리로 복귀
    - 360×640 · 390×844 · 412×915 · 340×600 에서 가로 넘침 없음 · 버튼 48px 이상 · 번호 버튼이 덮이지 않음
+   - v2: 사다리 형식 lad=[[{i,y}]] · 사다리 영역 높이 280px 이상(12명 고르기 화면) · 🎵/🔊/📳 따로 끄기(localStorage)
+     · 배경음 장면(lobby→pick→reveal→result) · 대기실 알림이 시작·설정 버튼을 안 덮음
    - 스크린숏: /tmp/drink_*.png */
 'use strict';
 const { spawn } = require('child_process');
@@ -93,6 +95,21 @@ async function main() {
   }
   check(await C.ev(`return document.querySelector('#lb-players').textContent.includes('<b>손님')`), '닉네임은 글자 그대로(HTML 해석 안 함)');
   check(await B.ev(`return document.querySelectorAll('#lb-players li:not(.empty)').length`) === 3, '3명 동기화');
+  // 배경음·효과음 버튼 (따로 기억)
+  check(await A.ev(`return ['#btn-bgm','#btn-sfx','#btn-vibe'].every((q) => /[가-힣]/.test(document.querySelector(q).getAttribute('aria-label')))`), '🎵🔊📳 한국어 aria-label');
+  await A.tap('#btn-bgm');
+  check(await A.ev(`return localStorage.getItem('drink_bgm') === '0' && localStorage.getItem('drink_sfx') !== '0' && document.querySelector('#btn-bgm').getAttribute('aria-pressed') === 'false'`), '배경음만 끄기 기억');
+  await A.tap('#btn-sfx');
+  check(await A.ev(`return localStorage.getItem('drink_sfx') === '0' && !DrinkSfx.isSfx() && !DrinkSfx.isBgm()`), '효과음 따로 끄기');
+  await A.tap('#btn-bgm'); await A.tap('#btn-sfx');
+  check(await A.ev(`return DrinkSfx.isBgm() && DrinkSfx.isSfx() && DrinkSfx.scene() === 'lobby'`), '다시 켬 · 장면 lobby');
+  await sleep(700);
+  check(await A.ev(`return DrinkSfx.bgmPlaying() && DrinkSfx.bgmLevel() > 0.05`), '대기실 배경음 흐름 ' + await A.ev(`return DrinkSfx.bgmLevel().toFixed(3)`));
+  // 대기실 알림 자리: 시작·설정 버튼을 덮지 않음
+  const tq = await A.ev(`DrinkSfx.unlock(); const t = document.querySelector('#toast'); t.textContent = '시험 알림이에요 조금 긴 문장도 들어가요'; t.classList.add('show');
+    const r = t.getBoundingClientRect(); const hit = (q) => { const e = document.querySelector(q); if (!e || !e.offsetParent) return false; const b = e.getBoundingClientRect(); return !(b.bottom <= r.top || b.top >= r.bottom || b.right <= r.left || b.left >= r.right); };
+    const pe = getComputedStyle(t).pointerEvents; t.classList.remove('show'); return { top: Math.round(r.top), start: hit('#btn-start'), set: hit('[data-step="n"][data-d="1"]') || hit('#sw-multi'), pe };`);
+  check(tq.top < 130 && !tq.start && !tq.set && tq.pe === 'none', '대기실 알림 위치 ' + JSON.stringify(tq));
   await A.shot('/tmp/drink_lobby_host.png');
   await C.shot('/tmp/drink_lobby_guest_360.png');
 
@@ -101,6 +118,13 @@ async function main() {
   await sleep(400);
   check(await B.ev(`return !document.querySelector('#s-game').hidden`), '게임 화면');
   check(await B.ev(`return !document.querySelector('#countdown').hidden`), '카운트다운');
+  check(await A.ev(`return DrinkSfx.scene()`) === 'pick', '고르기 장면 배경음(pick)');
+  {
+    const st = B.frames.map((f) => { try { return JSON.parse(f); } catch (e) { return null; } }).filter((m) => m && m.t === 'dkstate' && m.lad).pop();
+    const ok = st && st.lad.length === 2 && st.lad.every((pg) => pg.length >= 18 && pg.every((r) => Number.isInteger(r.i) && typeof r.y === 'number' && r.y > 0 && r.y < 1));
+    check(ok, '사다리 형식 lad=[[{i,y}]] 2페이지·18개+');
+    if (st) check(new Set(st.lad[0].map((r) => r.y)).size >= st.lad[0].length - 1, '높이 불규칙(격자 아님)');
+  }
   await B.shot('/tmp/drink_countdown.png');
   await sleep(3300);
   // 손님1: 2번 칸 (번호 버튼 → 확인창)
@@ -140,6 +164,9 @@ async function main() {
   await A.tap('#cf-yes');
   await sleep(700);
   check(await A.ev(`return document.querySelector('#g-panel').hidden`), '공개 단계');
+  check(await A.ev(`return DrinkSfx.scene()`) === 'reveal', '공개 장면: 배경음 줄임');
+  await sleep(1100);
+  check(await A.ev(`return DrinkSfx.bgmLevel() < 0.08`), '공개 1초 안팎에 배경음 작게 ' + await A.ev(`return DrinkSfx.bgmLevel().toFixed(3)`));
   await A.shot('/tmp/drink_reveal_start.png');
   await sleep(4000);
   await B.shot('/tmp/drink_reveal_mid.png');
@@ -148,6 +175,7 @@ async function main() {
   await sleep(9000);
   if (process.env.DK_DEBUG) console.log('DBG2', await A.ev(`return JSON.stringify({sheet: document.querySelector('#sheet').hidden, st: document.querySelector('#g-status').textContent, pill: document.querySelector('#btn-show-result').hidden})`), A.errors);
   for (const P of [A, B, C]) check(await P.ev(`return !document.querySelector('#sheet').hidden`), P.name + ' 결과 표');
+  check(await A.ev(`return DrinkSfx.scene()`) === 'result', '결과 장면(배경음 아주 작게)');
   check(await A.ev(`return document.querySelectorAll('#res-body tr').length`) === 3, '결과 3줄');
   check(await A.ev(`return !document.querySelector('#sheet-host').hidden`) && await B.ev(`return document.querySelector('#sheet-host').hidden`), '방장만 다음 판 버튼');
   await A.shot('/tmp/drink_result_host.png');
@@ -202,6 +230,8 @@ async function main() {
   await sleep(600);
   check(await A.ev(`return document.querySelectorAll('#lb-players li:not(.empty)').length`) === 12, '12명 입장');
   await A.shot('/tmp/drink_lobby_12.png');
+  // 다시 켤 때 예전 키는 기본값으로만: drink_* 가 있으면 arichae_mute 무시
+  check(await A.ev(`localStorage.setItem('arichae_mute', '1'); return localStorage.getItem('drink_bgm') === '1'`), '새 키가 우선(저장됨)');
   await A.tap('#btn-start');
   await sleep(3800);
   await B.tap('#pick-grid [data-col="11"]'); await B.tap('#cf-yes');
@@ -220,7 +250,7 @@ async function main() {
     check(r.over <= 0, `${W}x${H} 게임 가로 넘침 ${r.over}`);
     check(r.vover <= 1, `${W}x${H} 게임 세로 넘침 ${r.vover}`);
     check(r.bad.length === 0, `${W}x${H} 덮인 버튼 ${r.bad.join(',')}`);
-    check(r.ladH >= 170, `${W}x${H} 사다리 높이 ${r.ladH}`);
+    check(r.ladH >= 280, `${W}x${H} 사다리 높이 ${r.ladH} (280 이상)`);
     if (W === 360) await A.shot('/tmp/drink_game_360.png');
     if (W === 340) await A.shot('/tmp/drink_game_340.png');
   }

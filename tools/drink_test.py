@@ -1,6 +1,7 @@
 """술게임관(drink.py) 서버 모듈 단위 시험 — 실행: python tools/drink_test.py
 
-- 사다리 생성 불변식(페이지 2장·줄 12~14·겹침 없음·줄마다 1개+·열 사이 페이지마다 2개+·결과가 순열)
+- 사다리 v2 불변식(페이지 2장·가로줄 수 하한·{i,y} 형식·같은/붙은 열 사이 최소 간격·열 사이 4개+·순열·가짜 사다리 아님)
+- 편중 방지(당첨 칸이 한 덩어리로 안 붙음·배치는 다양)
 - 선택 충돌(같은 칸 동시 → 먼저 처리된 쪽만), 카운트다운 전 선택 거절, 한 사람 1칸
 - 묻지마 · 방장 '남은 사람 전부 묻지마'
 - 공개 전 정보 비노출(공개 전 받은 모든 메시지에 라벨 배치·결과가 없음)
@@ -101,35 +102,76 @@ def secret_strings(room):
 
 # ---------------------------------------------------------------- 시험들
 def test_ladder_invariants():
-    print("사다리 불변식")
+    print("사다리 불변식 (v2: 불규칙 높이)")
     rng = random.Random(7)
     for n in range(2, 13):
-        for _ in range(150):
+        lo, hi = DK.rung_range(n)
+        min_cnt = {2: 18, 6: 28, 12: 40}.get(n, 18)
+        check(lo >= min_cnt, f"가로줄 하한 n={n} lo={lo}")
+        for _ in range(120):
             pages = DK.make_ladder(n, rng)
             check(DK.check_ladder(pages, n), f"check_ladder n={n}")
             check(len(pages) == 2, "페이지 2장")
-            total = sum(len(p) for p in pages)
-            check(24 <= total <= 28, f"총 줄 수 24~28 (n={n}, {total})")
-            for rows in pages:
+            for rungs in pages:
+                check(lo <= len(rungs) <= hi, f"페이지 가로줄 수 {lo}~{hi} (n={n}, {len(rungs)})")
                 cnt = [0] * (n - 1)
-                for row in rows:
-                    check(len(row) >= 1, "줄마다 최소 1개")
-                    for i in row:
-                        check((i + 1) not in row, "같은 줄 겹침 없음")
-                        cnt[i] += 1
-                check(min(cnt) >= 2, f"열 사이 페이지마다 2개+ (n={n})")
-            ends = sorted(DK.trace(pages, c) for c in range(n))
-            check(ends == list(range(n)), "결과는 순열")
-    # 밀도: 가능한 자리 대비 대략 절반 언저리(n=8)
-    rng = random.Random(3)
-    fill = []
+                for r in rungs:
+                    check(set(r) == {"i", "y"} and isinstance(r["i"], int) and isinstance(r["y"], float), "형식 {i, y}")
+                    check(0.0 < r["y"] < 1.0 and 0 <= r["i"] < n - 1, "범위")
+                    cnt[r["i"]] += 1
+                check(min(cnt) >= 4, f"열 사이마다 페이지당 4개+ (n={n}, {min(cnt)})")
+                # 같은 열 사이·붙은 열 사이 최소 |Δy| (= 같은 높이 양옆 동시 갈림 없음)
+                worst = 1.0
+                for x in range(len(rungs)):
+                    for z in range(x + 1, len(rungs)):
+                        a_, b_ = rungs[x], rungs[z]
+                        if abs(a_["i"] - b_["i"]) <= 1:
+                            worst = min(worst, abs(a_["y"] - b_["y"]))
+                check(worst >= DK.MIN_DY - 1e-9, f"최소 간격 n={n} ({worst:.4f})")
+                ys = sorted(r["y"] for r in rungs)
+                check(ys[0] >= 0.02 and ys[-1] <= 0.98, "페이지 끝(이음 자리)은 비움")
+            m = DK.ladder_map(pages, n)
+            check(sorted(m) == list(range(n)), "결과는 순열")
+            if n >= 3:
+                check(sum(1 for c in range(n) if m[c] == c) <= n // 3, f"항등 매핑 과다 아님 n={n}")
+                check(m != list(range(n)), "가짜 사다리(그대로 내려감) 아님")
+    # 격자가 아님: 서로 다른 높이 값이 거의 가로줄 수만큼
+    pages = DK.make_ladder(12, rng)
+    ys = [r["y"] for r in pages[0]]
+    check(len(set(ys)) >= len(ys) - 2, f"높이가 불규칙(같은 높이 묶음 없음) {len(set(ys))}/{len(ys)}")
+    # 휴대폰 간격: 340×600 사다리 영역 약 280px 에서 약 10px
+    check(DK.MIN_DY * 280 >= 9.9, f"280px 에서 최소 간격 {DK.MIN_DY * 280:.1f}px")
+    # 잘못된 사다리 거절
+    bad = DK.make_ladder(4, rng)
+    bad[0] = bad[0] + [{"i": bad[0][0]["i"], "y": bad[0][0]["y"] + 0.001}]
+    check(not DK.check_ladder(bad, 4), "간격 깨진 사다리 거절")
+    check(not DK.check_ladder(DK.make_ladder(4, rng)[:1], 4), "페이지 1장 거절")
+
+
+def test_spread():
+    print("편중 방지 섞기")
+    rng = random.Random(11)
+    for n in range(3, 13):
+        for w in range(2, n):
+            for _ in range(40):
+                labels = [("당첨", True)] * w + [("통과", False)] * (n - w)
+                out = DK.spread_labels(labels, rng)
+                win = [x[1] for x in out]
+                check(sum(win) == w and len(win) == n, "라벨 개수 그대로")
+                check(not DK.win_block(win), f"당첨 칸이 한 덩어리 아님 n={n} w={w} {win}")
+    # 양 끝 고정처럼 예측 가능하지 않음: n=12·w=2 에서 여러 배치가 나옴
+    seen = set()
     for _ in range(200):
-        pages = DK.make_ladder(8, rng)
-        for rows in pages:
-            for row in rows:
-                fill.append(len(row) / 7)
-    avg = sum(fill) / len(fill)
-    check(0.3 <= avg <= 0.6, f"밀도 약 50%(겹침 규칙 포함) avg={avg:.2f}")
+        out = DK.spread_labels([("당첨", True)] * 2 + [("통과", False)] * 10, rng)
+        seen.add(tuple(k for k, x in enumerate(out) if x[1]))
+    check(len(seen) >= 15, f"당첨 배치가 다양함 ({len(seen)}가지)")
+    # 방에서 실제로 쓰임
+    room = DK.DRoom("9999")
+    room.n, room.w = 8, 3
+    room.fix_settings()
+    for _ in range(30):
+        room.deal()
+        check(not DK.win_block(room._win), "deal() 편중 방지")
 
 
 async def test_flow_and_secrecy():
@@ -422,6 +464,7 @@ async def test_misc():
 
 async def main():
     test_ladder_invariants()
+    test_spread()
     await test_flow_and_secrecy()
     await test_settings_and_labels()
     await test_late_join_kick_host()

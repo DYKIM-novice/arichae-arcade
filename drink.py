@@ -2,7 +2,7 @@
 
 서버 권위: 방·자리·사다리·결과는 모두 여기서 정해요. 클라이언트는 보여 주기만 해요.
 - 방 코드 4자리(허브 방·포트리스관 방과 겹치지 않음, server.py 가 bind 로 기존 코드 목록을 넘겨줌)
-- 사다리 가로줄(rungs)은 선택 단계부터 보내도 되지만, 아래 칸 라벨 배치(bottom)와 결과(res)는
+- 사다리 가로줄(lad = 페이지마다 [{i, y}], v2 불규칙 높이)은 선택 단계부터 보내도 되지만, 아래 칸 라벨 배치(bottom)와 결과(res)는
   모두 고른 뒤 '공개(reveal)' 때만 보내요. 상태 메시지 어디에도 미리 들어가지 않아요(tools/drink_test.py 가 검사).
 - 재접속: 자리마다 토큰(dkrejoin) · 끊긴 자리는 대기실에서 SEAT_KEEP_MS 뒤 정리, 판 중에는 유지
 - 방장이 끊기면 HOST_HANDOVER_MS 뒤 연결된 다음 사람에게 넘김
@@ -26,9 +26,11 @@ MAX_N = 12
 LABEL_MAX = 12
 NAME_MAX = 8
 PAGES = 2
-ROWS_MIN, ROWS_MAX = 12, 14
-MIN_PER_GAP = 2            # 페이지마다 열 사이 가로줄 최소 개수
-RUNG_P = 0.6               # 가로줄 놓을 확률(겹침 규칙 적용 전)
+MIN_PER_GAP = 4            # 페이지마다 열 사이 가로줄 최소 개수
+MIN_DY = 0.036             # 같은/붙은 열 사이 가로줄의 최소 세로 간격(페이지 높이 비율)
+Y_MARGIN = 0.03            # 페이지 위·아래 끝은 비움(경계 이음이 헷갈리지 않게)
+Y_ROUND = 0.0001           # 소수 4자리 반올림 여유
+SPREAD_CANDS = 3           # 편중 방지 후보 수
 COUNTDOWN_MS = 3000        # 선택 열리기 전 3·2·1
 REVEAL_LEAD_MS = 1500      # 공개 전 '모두 골랐어요!' 여유
 REVEAL_PAGE_MS = 4600      # 한 페이지 내려가는 시간
@@ -171,79 +173,158 @@ def _int(val, default=None):
     return default
 
 
-# ---------------------------------------------------------------- 사다리
-def make_ladder(n: int, rng=None) -> List[List[List[int]]]:
-    """페이지 2장 · 페이지마다 가로줄 12~14줄.
-    줄마다 [i, ...] = i열과 i+1열을 잇는 가로줄. 같은 줄에서 겹치지 않음(i, i+1 동시 금지),
-    줄마다 최소 1개, 페이지마다 모든 열 사이에 최소 2개."""
+# ---------------------------------------------------------------- 사다리 (v2: 불규칙 높이)
+# 페이지마다 가로줄 목록 [{"i": 열 사이, "y": 0~1}] · y=0 페이지 위(시작/이음), y=1 페이지 아래.
+# 격자(줄 번호)가 없어요: 서버가 높이를 정하고, 클라이언트는 그 y 로만 그려요.
+# 최소 세로 간격 MIN_DY: 같은 열 사이끼리, 붙은 열 사이(i 와 i±1)끼리 이만큼 떨어짐 → T자·십자 없음.
+#   340×600 고르기 화면 사다리 영역(약 280px)·12열에서도 가로줄 사이가 약 10px 안팎이 되게 정함.
+def rung_range(n: int):
+    """페이지마다 가로줄 개수 범위: n=2 → 18~21, n=6 → 30~34, n=12 → 49~53."""
+    n = max(MIN_N, min(MAX_N, int(n)))
+    lo = max(18, int(14 + 3.2 * (n - 1)))
+    return lo, lo + (3 if n == 2 else 4)
+
+
+def _page_rungs(n: int, rng) -> Optional[List[dict]]:
+    """한 페이지. 순서를 섞어 '빽빽한 최소 배치'를 만든 뒤 남는 높이를 난수로 나눠 줌(실패하면 None)."""
+    lo, hi = rung_range(n)
+    k = rng.randint(lo, hi)
+    gaps = n - 1
+    seq = [i for i in range(gaps) for _ in range(MIN_PER_GAP)]
+    while len(seq) < k:
+        seq.append(rng.randrange(gaps))
+    rng.shuffle(seq)
+    span = 1.0 - 2 * Y_MARGIN
+    # 빽빽한 배치: 충돌(같은·붙은 열 사이)하는 앞 가로줄보다 MIN_DY 아래
+    last = [-1e9] * gaps
+    tight = []
+    for i in seq:
+        t = 0.0
+        for j in (i - 1, i, i + 1):
+            if 0 <= j < gaps and last[j] > -1e8:
+                t = max(t, last[j] + MIN_DY + 2 * Y_ROUND)
+        if tight:   # 순서만 지킴(안 붙은 열 사이는 비슷한 높이도 괜찮음)
+            t = max(t, tight[-1])
+        tight.append(t)
+        last[i] = t
+    slack = span - max(tight) - 2 * Y_ROUND
+    if slack < span * 0.12:
+        return None
+    # 남는 높이를 나눔: 순서대로 커지는 난수 → 규칙을 깨지 않음
+    offs = sorted(rng.random() * slack for _ in seq)
+    rungs = [{"i": i, "y": round(Y_MARGIN + Y_ROUND + t + o, 4)} for i, t, o in zip(seq, tight, offs)]
+    rungs.sort(key=lambda r: (r["y"], r["i"]))
+    return rungs
+
+
+def _spacing_ok(rungs: List[dict], n: int) -> bool:
+    """같은 열 사이·붙은 열 사이 가로줄끼리 세로로 MIN_DY 이상(같은 높이에서 양옆이 동시에 갈리지 않음)."""
+    for a in range(len(rungs)):
+        ra = rungs[a]
+        for b in range(a + 1, len(rungs)):
+            rb = rungs[b]
+            if abs(ra["i"] - rb["i"]) <= 1 and abs(ra["y"] - rb["y"]) < MIN_DY - 1e-9:
+                return False
+    return True
+
+
+def ladder_map(pages, n: int) -> List[int]:
+    return [trace(pages, c) for c in range(n)]
+
+
+def fixed_ok(pages, n: int) -> bool:
+    """'가짜 사다리' 막기: 시작 칸 그대로 내려가는 칸이 n//3 개 이하(n>=3)."""
+    if n < 3:
+        return True
+    m = ladder_map(pages, n)
+    return sum(1 for c in range(n) if m[c] == c) <= n // 3
+
+
+def make_ladder(n: int, rng=None) -> List[List[dict]]:
+    """페이지 2장 · 페이지마다 불규칙 높이 가로줄(rung_range) · 간격 규칙·순열·가짜 사다리 아님."""
     rng = rng or _rng
     n = max(MIN_N, min(MAX_N, int(n)))
-    pages = []
-    for _ in range(PAGES):
-        rows_n = rng.randint(ROWS_MIN, ROWS_MAX)
-        for _try in range(500):
-            rows = []
-            for _r in range(rows_n):
-                row = []
-                prev = -2
-                order = list(range(n - 1))
-                for i in order:
-                    if i - prev > 1 and rng.random() < RUNG_P:
-                        row.append(i)
-                        prev = i
-                if not row:
-                    row.append(rng.randrange(n - 1))
-                rows.append(row)
-            cnt = [0] * (n - 1)
-            for row in rows:
-                for i in row:
-                    cnt[i] += 1
-            if min(cnt) >= MIN_PER_GAP:
+    for _try in range(400):
+        pages = []
+        for _p in range(PAGES):
+            page = None
+            for _t in range(200):
+                page = _page_rungs(n, rng)
+                if page is not None and _spacing_ok(page, n):
+                    break
+                page = None
+            if page is None:
                 break
-        else:   # 거의 안 생기지만, 모자란 열 사이를 빈 자리에 채워 넣어 규칙을 보장
-            for i in range(n - 1):
-                for row in rows:
-                    if cnt[i] >= MIN_PER_GAP:
-                        break
-                    if i not in row and (i - 1) not in row and (i + 1) not in row:
-                        row.append(i)
-                        row.sort()
-                        cnt[i] += 1
-        pages.append(rows)
-    return pages
+            pages.append(page)
+        if len(pages) == PAGES and fixed_ok(pages, n):
+            return pages
+    raise RuntimeError("사다리를 만들 수 없어요")
 
 
 def trace(pages, start: int) -> int:
     c = start
-    for rows in pages:
-        for row in rows:
-            if c in row:
+    for rungs in pages:
+        for r in sorted(rungs, key=lambda r: r["y"]):
+            if r["i"] == c:
                 c += 1
-            elif (c - 1) in row:
+            elif r["i"] == c - 1:
                 c -= 1
     return c
 
 
 def check_ladder(pages, n: int) -> bool:
-    if len(pages) != PAGES:
+    if not isinstance(pages, list) or len(pages) != PAGES:
         return False
-    for rows in pages:
-        if not (ROWS_MIN <= len(rows) <= ROWS_MAX):
+    lo, _hi = rung_range(n)
+    for rungs in pages:
+        if len(rungs) < lo:
             return False
         cnt = [0] * (n - 1)
-        for row in rows:
-            if not row:
+        for r in rungs:
+            i, y = r.get("i"), r.get("y")
+            if not isinstance(i, int) or not 0 <= i < n - 1 or not isinstance(y, float) or not 0.0 < y < 1.0:
                 return False
-            s = set(row)
-            if len(s) != len(row):
-                return False
-            for i in row:
-                if not (0 <= i < n - 1) or (i + 1) in s:
-                    return False
-                cnt[i] += 1
-        if n > 1 and min(cnt) < MIN_PER_GAP:
+            cnt[i] += 1
+        if min(cnt) < MIN_PER_GAP:
+            return False
+        if not _spacing_ok(rungs, n):
             return False
     return sorted(trace(pages, c) for c in range(n)) == list(range(n))
+
+
+def win_block(win: List[bool]) -> bool:
+    """당첨 칸이 모두 한 덩어리로 붙어 있나(당첨 2개 이상일 때만 의미)."""
+    pos = [k for k, w in enumerate(win) if w]
+    return len(pos) >= 2 and pos[-1] - pos[0] + 1 == len(pos)
+
+
+def min_win_gap(win: List[bool]) -> int:
+    pos = [k for k, w in enumerate(win) if w]
+    return min((b - a for a, b in zip(pos, pos[1:])), default=len(win))
+
+
+def spread_labels(labels: List[tuple], rng=None) -> List[tuple]:
+    """편중 방지 섞기(서버에서만): 한 덩어리가 아닌 배치를 몇 개 뽑아 당첨 칸 최소 간격이 가장 큰 것.
+    후보를 적게(3개) 둬서 늘 양 끝에 놓이는 식의 '예측 가능한' 배치는 안 됨."""
+    rng = rng or _rng
+    best, best_gap = None, -1
+    cands = 0
+    for _ in range(60):
+        cur = list(labels)
+        rng.shuffle(cur)
+        win = [x[1] for x in cur]
+        if win_block(win):
+            continue
+        g = min_win_gap(win)
+        if g > best_gap or (g == best_gap and rng.random() < 0.5):
+            best, best_gap = cur, g
+        cands += 1
+        if cands >= SPREAD_CANDS:
+            break
+    if best is None:   # 당첨 1개 등 덩어리 개념이 없을 때
+        best = list(labels)
+        rng.shuffle(best)
+    return best
 
 
 # ---------------------------------------------------------------- 상태
@@ -338,7 +419,7 @@ class DRoom:
         """새 사다리 + 새 라벨 배치(비밀)."""
         self.ladder = make_ladder(self.n)
         labels = [(lab, True) for lab in self.win_labels()] + [(self.ll, False)] * (self.n - self.w)
-        _rng.shuffle(labels)
+        labels = spread_labels(labels)
         self._bottom = [x[0] for x in labels]
         self._win = [x[1] for x in labels]
         self.reveal = None

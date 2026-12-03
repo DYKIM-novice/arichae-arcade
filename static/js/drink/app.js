@@ -38,6 +38,9 @@
   function show(id) {
     ['#s-home', '#s-lobby', '#s-game'].forEach((k) => { $(k).hidden = k !== id; });
     document.body.classList.toggle('in-game', id === '#s-game');
+    document.body.classList.toggle('in-lobby', id === '#s-lobby');
+    if (id === '#s-home') SND.setScene('home');
+    else if (id === '#s-lobby') SND.setScene('lobby');
     if (id !== '#s-game') { $('#sheet').hidden = true; $('#btn-show-result').hidden = true; }
     if (id === '#s-game') requestAnimationFrame(() => ladder.resize());
   }
@@ -100,15 +103,22 @@
     }
   });
 
-  // 소리·진동 토글
+  // 배경음·효과음·진동 토글 (따로 기억: drink_bgm · drink_sfx · arichae_vibe)
   function renderToggles() {
-    $('#btn-sound').textContent = SND.isMuted() ? '🔇' : '🔊';
-    $('#btn-sound').classList.toggle('off', SND.isMuted());
-    $('#btn-sound').setAttribute('aria-pressed', String(!SND.isMuted()));
-    $('#btn-vibe').classList.toggle('off', !SND.isVibe());
-    $('#btn-vibe').setAttribute('aria-pressed', String(SND.isVibe()));
+    const bg = $('#btn-bgm'), sf = $('#btn-sfx'), vb = $('#btn-vibe');
+    bg.classList.toggle('off', !SND.isBgm());
+    bg.setAttribute('aria-pressed', String(SND.isBgm()));
+    bg.setAttribute('aria-label', SND.isBgm() ? '배경음 끄기' : '배경음 켜기');
+    sf.textContent = SND.isSfx() ? '🔊' : '🔇';
+    sf.classList.toggle('off', !SND.isSfx());
+    sf.setAttribute('aria-pressed', String(SND.isSfx()));
+    sf.setAttribute('aria-label', SND.isSfx() ? '효과음 끄기' : '효과음 켜기');
+    vb.classList.toggle('off', !SND.isVibe());
+    vb.setAttribute('aria-pressed', String(SND.isVibe()));
+    vb.setAttribute('aria-label', SND.isVibe() ? '진동 끄기' : '진동 켜기');
   }
-  $('#btn-sound').addEventListener('click', () => { SND.setMuted(!SND.isMuted()); SND.unlock(); SFX.tap(); renderToggles(); toast(SND.isMuted() ? '소리를 껐어요' : '소리를 켰어요', 1200); });
+  $('#btn-bgm').addEventListener('click', () => { SND.setBgm(!SND.isBgm()); SFX.tap(); renderToggles(); toast(SND.isBgm() ? '배경음을 켰어요' : '배경음을 껐어요', 1200); });
+  $('#btn-sfx').addEventListener('click', () => { SND.setSfx(!SND.isSfx()); SND.unlock(); SFX.tap(); renderToggles(); toast(SND.isSfx() ? '효과음을 켰어요' : '효과음을 껐어요', 1200); });
   $('#btn-vibe').addEventListener('click', () => { SND.setVibe(!SND.isVibe()); SND.vibrate(40); renderToggles(); toast(SND.isVibe() ? '진동을 켰어요' : '진동을 껐어요', 1200); });
   renderToggles();
 
@@ -531,6 +541,7 @@
     const grid = $('#pick-grid');
     const mine = m && m.pk != null;
     grid.hidden = !!mine || st.phase !== 'pick';
+    grid.classList.toggle('many', n > 8);
     $('#pick-mine').hidden = !mine || st.phase !== 'pick';
     if (!grid.hidden) {
       if (grid.childElementCount !== n) {
@@ -603,6 +614,7 @@
       if (picked > S.lastPicks && S.lastPicks > 0 && !(m && m.pk != null && S.lastPicks === picked - 1 && m.po === picked)) SFX.other();
       S.lastPicks = picked;
       $('#g-panel').hidden = false;
+      SND.setScene('pick');
       renderPick(st);
     } else if (st.phase === 'reveal' && st.rv) {
       clearInterval(S.cdTimer); $('#countdown').hidden = true;
@@ -617,7 +629,8 @@
         $('#sheet').hidden = true; $('#btn-show-result').hidden = true;
         ladder.hideBottom();
         const elMs = st.rv.el + Math.min(400, NET.rtt() / 2);
-        if (elMs < 0) { SFX.drum(); SND.vibrate(30); }
+        SND.setScene('reveal');   // 배경음은 1초 안팎으로 줄이고 두구두구로
+        if (elMs < 0) { SFX.drum(); SFX.roll(); SND.vibrate(30); }
         ladder.startReveal(st.rv, elMs);
         const g = $('#g-status');
         g.textContent = '';
@@ -638,6 +651,7 @@
     const rv = st.rv;
     S.ended = true;
     ladder.showBottom(rv.bottom, rv.win, skipped);
+    setTimeout(() => { if (S.ended && S.room && S.room.phase === 'reveal') SND.setScene('result'); }, skipped ? 0 : 2200);
     renderPageNav(1);
     const mineRes = rv.res.find((r) => r.id === S.pid);
     const g = $('#g-status');
